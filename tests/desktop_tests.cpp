@@ -4195,6 +4195,48 @@ class DesktopTests : public QObject
         QTest::keyClick(&view, Qt::Key_Escape);
         QTRY_VERIFY(!panel->property("visible").toBool());
     }
+    void rescuedWindowsReturnWithTheirMonitorUnlessMoved()
+    {
+        using namespace frankenstein::policy;
+        QTemporaryDir root;
+        QQuickView view;
+        view.resize(1800, 760);
+        NativeManager manager(nullptr, &view, root.path(), root.filePath("profile"), {});
+        const DisplayOutput left{"eDP-1", {0, 0, 900, 760}};
+        const DisplayOutput right{"DP-3", {900, 100, 900, 660}, 1, "normal", QString(32, 'a')};
+        manager.setDisplayLayout(*DisplayLayout::create({left, right}, left.name, DisplayLayout::Mode::Extend));
+        const ApplicationId app{manager.m_state.last_application_id + 1};
+        manager.dispatch(RegisterApplication{app});
+        const auto add = [&](QPoint at) {
+            auto *window = new ManagedWindow(&manager);
+            window->identity = WindowId{manager.m_state.last_window_id + 1};
+            manager.m_windows.append(window);
+            manager.dispatch(RegisterWindow{window->identity, app, {{at.x(), at.y()}, {320, 220}}, true});
+            return window;
+        };
+        auto *restore = add({1000, 180});
+        auto *keep = add({1110, 230});
+        const auto position = [](const ManagedWindow *w) { return QPoint(w->x(), w->y()); };
+        manager.showWorkspaceOn(left.name, 2);
+        manager.setDisplayLayout(*DisplayLayout::create({left}, left.name, DisplayLayout::Mode::Extend));
+        QVERIFY(left.logical.contains(position(restore)));
+        QVERIFY(left.logical.contains(position(keep)));
+        manager.moveWindow(keep->id(), 230, 320);
+        QCOMPARE(position(keep), QPoint(230, 320));
+        auto different = right;
+        different.edid = QString(32, 'b');
+        const auto waiting = position(restore);
+        manager.setDisplayLayout(*DisplayLayout::create({left, different}, left.name, DisplayLayout::Mode::Extend));
+        QCOMPARE(position(restore), waiting); // Another display on the original port.
+        auto returned = right;
+        returned.name = "DP-4";
+        returned.logical.translate(0, 20);
+        manager.setDisplayLayout(*DisplayLayout::create({left, returned}, left.name, DisplayLayout::Mode::Extend));
+        QCOMPARE(position(restore), QPoint(1000, 200));
+        QCOMPARE(position(keep), QPoint(230, 320));
+        QVERIFY(restore->shown());
+        QCOMPARE(manager.monitorContext("DP-4").value("applications").toList().size(), 1);
+    }
     void eachMonitorHasAnAppleMenuAndOwnFinderFocus()
     {
         QTemporaryDir root;

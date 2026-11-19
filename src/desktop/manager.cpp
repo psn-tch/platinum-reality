@@ -2562,6 +2562,9 @@ void NativeManager::setDisplayLayout(const DisplayLayout &layout)
     if (m_state.move)
         finishWindowMove(m_state.move->window.value, false);
     const auto previous=effectiveDisplayLayout();
+    const bool hadLayout = m_displayLayout.has_value();
+    const bool extended = previous.mode() == DisplayLayout::Mode::Extend && layout.mode() == DisplayLayout::Mode::Extend;
+    const bool rememberDisconnected = extended && m_displayDetails.mirrors.isEmpty();
     {
         // Publish the monitor selections after all windows have their final positions.
         QScopedValueRollback<bool> defer(m_synchronizationDeferred, true);
@@ -2575,31 +2578,62 @@ void NativeManager::setDisplayLayout(const DisplayLayout &layout)
             // boundary; the stored fullscreen rectangle identifies the real one.
             const auto oldScreen=window->fullScreen ? window->fullScreenGeometry
                 : previous.screenForWindow(QRect(window->x(),window->y(),window->width(),window->height()));
-            QPoint position(window->x(),window->y());
-            QString connector;
-            for(const auto &output:previous.outputs()) if(output.logical==oldScreen) connector=output.name;
-            QRect destination;
-            if(previous.mode()==DisplayLayout::Mode::Extend && layout.mode()==DisplayLayout::Mode::Extend)
-                for(const auto &output:layout.outputs()) if(output.name==connector) destination=output.logical;
-            if(!destination.isEmpty()) position+=destination.topLeft()-oldScreen.topLeft();
-            const QSize size(window->width(),window->height());
-            const auto reachable=layout.reachablePosition(position,size);
-            if(window->fullScreen && (destination.isEmpty() || reachable!=position))
-                window->restoreNeedsRescue=true;
-            if(reachable!=position) position=layout.reachablePosition(position,size,true);
-            // A window sized for a bigger monitor that went away shrinks to the one it is now on, as
-            // new windows are fitted, with its title bar and resize box on screen (Lily Hewitt, 2026-10-22).
-            if(!window->fullScreen && window->top && window->canResize()) {
-                const auto screen=layout.screenForWindow(QRect(position,size));
-                const auto fit=boundedContentSize(size.boundedTo(QSize(screen.width()-12,screen.height()-60)),
-                                                  window->top->minSize(),window->top->maxSize());
-                if(fit!=size) {
-                    window->top->sendConfigure(fit,configureStates(window));
+            QPoint position(window->x(), window->y());
+            const QSize size(window->width(), window->height());
+            const auto oldOutput = std::find_if(previous.outputs().cbegin(), previous.outputs().cend(),
+                                               [&](const DisplayOutput &output) { return output.logical == oldScreen; });
+            const auto *continuing = extended && oldOutput != previous.outputs().cend()
+                ? layout.matchingOutput(*oldOutput) : nullptr;
+            // Keep the first home across any number of fallback displays. A later
+            // hotplug may renumber DisplayPort connectors, so prefer EDID when known.
+            if (rememberDisconnected && hadLayout && oldOutput != previous.outputs().cend() && !continuing &&
+                !window->disconnectedPlacement)
+            {
+                const auto normalSize = window->fullScreen && window->restoreSize.isValid() ? window->restoreSize : size;
+                window->disconnectedPlacement = ManagedWindow::DisconnectedPlacement{
+                    *oldOutput, position - oldScreen.topLeft(), normalSize};
+            }
+            const auto *returning = rememberDisconnected && window->disconnectedPlacement
+                ? layout.matchingOutput(window->disconnectedPlacement->output) : nullptr;
+            const auto *destinationOutput = returning ? returning : continuing;
+            const auto destination = destinationOutput ? destinationOutput->logical : QRect();
+            QSize requestedSize = size;
+            if (returning)
+            {
+                position = destination.topLeft() + window->disconnectedPlacement->offset;
+                requestedSize = window->disconnectedPlacement->size;
+                window->disconnectedPlacement.reset();
+                if (window->fullScreen)
+                    window->restoreSize = requestedSize;
+            }
+            else if (continuing)
+                position += destination.topLeft() - oldScreen.topLeft();
+            const auto reachable = layout.reachablePosition(position, size);
+            if (window->fullScreen && (destination.isEmpty() || reachable != position || returning))
+                window->restoreNeedsRescue = true;
+            if (!returning && reachable != position)
+                position = layout.reachablePosition(position, size, true);
+            // A rescued window may have shrunk. Restore its normal size if it fits
+            // on the returning screen, and otherwise keep both its grips reachable.
+            const auto screen = returning ? destination : layout.screenForWindow(QRect(position, size));
+            auto fit = window->fullScreen ? window->restoreSize : size;
+            if (!window->fullScreen && window->top && window->canResize())
+            {
+                fit = boundedContentSize(requestedSize.boundedTo(QSize(screen.width() - 12, screen.height() - 60)),
+                                         window->top->minSize(), window->top->maxSize());
+                if (fit != size)
+                {
+                    window->top->sendConfigure(fit, configureStates(window));
                     queueClientFlush();
-                    position=layout.reachablePosition(position,fit,true);
+                    if (!returning)
+                        position = layout.reachablePosition(position, fit, true);
                 }
             }
-            dispatch(SetPosition{window->identity,{position.x(),position.y()}});
+            if (returning)
+                position = DisplayLayout::reachablePositionOn(destination, position, fit.isValid() ? fit : size, true);
+            // A visible window should stay visible on return, even if the
+            // fallback display was showing a different workspace.
+            dispatch(SetPosition{window->identity, {position.x(), position.y()}, returning && window->shown()});
             if(window->fullScreen) window->fullScreenGeometry=destination.isEmpty()?layout.primaryRect():destination;
         }
         refitFullScreens();
@@ -2624,10 +2658,13 @@ void NativeManager::moveWindow(qulonglong id, int x, int y)
 {
     if (shellModal())
         return;
-    const auto *window=find(id);
-    if(!window) return;
-    const auto position=effectiveDisplayLayout().reachablePosition({x,y},{window->width(),window->height()});
-    dispatch(SetPosition{{id},{position.x(),position.y()}});
+    auto *window = find(id);
+    if (!window)
+        return;
+    const auto position = effectiveDisplayLayout().reachablePosition({x, y}, {window->width(), window->height()});
+    if (position != QPoint(window->x(), window->y()))
+        window->disconnectedPlacement.reset();
+    dispatch(SetPosition{{id}, {position.x(), position.y()}});
 }
 QRect NativeManager::windowMoveRect() const
 {
@@ -2685,6 +2722,9 @@ void NativeManager::finishWindowMove(qulonglong id, bool commit)
 {
     if (!m_state.move || m_state.move->window != WindowId{id})
         return;
+    if (commit && m_state.move->preview != m_state.move->origin)
+        if (auto *window = find(id))
+            window->disconnectedPlacement.reset();
     dispatch(EndWindowMove{{id}, commit});
     // A cancelled CSD grab remains suppressed until its physical release as Qt's
     // shell integration still owns that grab. Its later moveItem writes are ignored.
@@ -2753,6 +2793,8 @@ void NativeManager::resizeWindow(qulonglong id, int width, int height)
     if (!w || !w->top || !w->canResize() || w->fullScreen || w->shadeInMotion || shellModal())
         return;
     const auto size = boundedContentSize({width, height}, w->top->minSize(), w->top->maxSize());
+    if (w->disconnectedPlacement)
+        w->disconnectedPlacement->size = size;
     w->top->sendConfigure(size, configureStates(w));
     queueClientFlush();
 }

@@ -180,6 +180,13 @@ class ManagedWindow final : public QObject
     bool authentication = false;
     int z = 0;
     QSize userSize;
+    struct DisconnectedPlacement
+    {
+        DisplayOutput output;
+        QPoint offset;
+        QSize size;
+    };
+    std::optional<DisconnectedPlacement> disconnectedPlacement;
     // Where zoom moved the window from, to fit it on the zoom box's screen; empty if it did not move.
     std::optional<QPoint> userPosition;
     bool zoomed = false;

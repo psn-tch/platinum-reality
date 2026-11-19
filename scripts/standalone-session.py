@@ -723,7 +723,7 @@ def run_with_saved_display_mode(options, run_session, environment):
     return run_session(fallback)
 
 
-def describe_displays(outputs, preferred):
+def describe_displays(outputs, preferred, edid_hash=None):
     """Version-1 topology payload. Input is this supervisor's own Sway reply.
 
     Keep host logical coordinates/rotation; the desktop normalizes the origin.
@@ -756,6 +756,9 @@ def describe_displays(outputs, preferred):
                 raise ValueError("Display rectangles overlap")
         records.append({"name": name, **{k: rect[k] for k in ("x", "y", "width", "height")},
                         "scale": scale, "transform": transform})
+        edid = edid_hash(name) if edid_hash else None
+        if edid:
+            records[-1]["edid"] = edid
     width = max(o["x"]+o["width"] for o in records)-min(o["x"] for o in records)
     height = max(o["y"]+o["height"] for o in records)-min(o["y"] for o in records)
     if width > 16384 or height > 16384 or width*height > 64*1024*1024:
@@ -1666,7 +1669,7 @@ def run(options):
                     if mirroring:
                         main = mirror_main(outputs)
                         active = [o for o in outputs if o.get("active") is True and not o.get("non_desktop", False)]
-                        description = describe_displays([o for o in active if o.get("name") == main], main)
+                        description = describe_displays([o for o in active if o.get("name") == main], main, sysfs_edid_hash)
                         right = max(o["rect"]["x"] + o["rect"]["width"] for o in active)
                         bottom = max(o["rect"]["y"] + o["rect"]["height"] for o in active)
                         if min(min(o["rect"]["x"], o["rect"]["y"]) for o in active) < 0 or right > 16384 or bottom > 16384:
@@ -1675,7 +1678,7 @@ def run(options):
                         description["mirrors"] = [{"name": o["name"], "label": display_label(o)}
                                                   for o in sorted(active, key=lambda o: o["name"]) if o["name"] != main]
                     else:
-                        description = describe_displays(outputs, restored_primary or preferred_primary)
+                        description = describe_displays(outputs, restored_primary or preferred_primary, sysfs_edid_hash)
                     if managed:
                         description["labels"] = {o["name"]: display_label(o) for o in outputs
                                                  if o.get("name") in {d["name"] for d in description["outputs"]}}
@@ -1700,6 +1703,10 @@ def run(options):
                         record()
                     return
                 if description != display_description:
+                    state["active_display_outputs"] = [
+                        {key: output[key] for key in ("name", "x", "y", "width", "height", "scale", "transform")}
+                        for output in description["outputs"]]
+                    note("display: " + json.dumps(state["active_display_outputs"], sort_keys=True))
                     if managed:
                         # The one-display path's record of its screen, kept for the main display.
                         main = next(o for o in outputs if o.get("name") == description["primary"])

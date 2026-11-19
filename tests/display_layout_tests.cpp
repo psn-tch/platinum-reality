@@ -54,6 +54,25 @@ class DisplayLayoutTests final:public QObject
         QCOMPARE(layout.screenForWindow({950,80,360,240}),QRect(1120,0,960,600));
         QCOMPARE(layout.screenForWindow({100,80,360,240}),QRect(0,0,1120,760));
     }
+    void monitorIdentityFollowsARenamedConnectorAndRejectsAnAmbiguousMatch()
+    {
+        const QString originalId(32, 'a'), otherId(32, 'b');
+        const DisplayOutput original{"DP-3", {0, 0, 900, 760}, 1, "normal", originalId};
+        const DisplayOutput impostor{"DP-3", {0, 0, 900, 760}, 1, "normal", otherId};
+        const DisplayOutput returned{"DP-4", {900, 0, 900, 760}, 1, "normal", originalId};
+        const auto renamed = DisplayLayout::create({impostor, returned}, "DP-3", DisplayLayout::Mode::Extend);
+        QVERIFY(renamed && renamed->matchingOutput(original));
+        QCOMPARE(renamed->matchingOutput(original)->name, QString("DP-4"));
+        auto duplicate = returned;
+        duplicate.name = "DP-5";
+        duplicate.logical.translate(900, 0);
+        const auto ambiguous = DisplayLayout::create({impostor, returned, duplicate}, "DP-3", DisplayLayout::Mode::Extend);
+        QVERIFY(ambiguous);
+        QVERIFY(!ambiguous->matchingOutput(original));
+        const auto portStillKnown = DisplayLayout::create({original, returned, duplicate}, "DP-3", DisplayLayout::Mode::Extend);
+        QVERIFY(portStillKnown && portStillKnown->matchingOutput(original));
+        QCOMPARE(portStillKnown->matchingOutput(original)->name, QString("DP-3"));
+    }
     void windowGripCannotGetLostInLayoutGaps()
     {
         const auto layout=*DisplayLayout::create(pair(),"DP-3",DisplayLayout::Mode::Extend);

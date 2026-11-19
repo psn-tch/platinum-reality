@@ -17,6 +17,7 @@ struct DisplayOutput
     QRect logical;
     double scale = 1;
     QString transform = "normal";
+    QString edid;
 };
 
 // Coordinates supplied by the host are already logical and rotated. Normalize
@@ -39,7 +40,9 @@ class DisplayLayout
     QRect desktopBounds() const;
     QRect primaryRect() const;
     QRect screenForWindow(QRect window) const;
+    const DisplayOutput *matchingOutput(const DisplayOutput &previous) const;
     QPoint reachablePosition(QPoint requested, QSize contentSize, bool fitWhole = false) const;
+    static QPoint reachablePositionOn(QRect screen, QPoint requested, QSize contentSize, bool fitWhole);
     QRectF mirrorPicture(const QString &output) const;
     std::optional<QPointF> hostToDesktop(QPointF point) const;
 

@@ -1538,19 +1538,30 @@ class NativeTests : public QObject
         const auto remaining = DisplayLayout::create({{left, {0, 0, 1120, 760}, 1.5, "normal"}},
                                                     left, DisplayLayout::Mode::Extend);
         QVERIFY(remaining);
+        const auto position = [&](const QString &title) {
+            const auto record = first(manager, title);
+            return QPoint(record.value("x").toInt(), record.value("y").toInt());
+        };
+        const auto browserHome = position("Native Probe Grouped second");
         manager.setDisplayLayout(*remaining);
         QTRY_VERIFY(!manager.menuOpen());
         QTRY_VERIFY(!visualItem(scene.view.contentItem(), "desktop-menu-bar-HEADLESS-2"));
         for (const auto &title : {"Native Probe Grouped", "Native Probe Grouped second", "Native Probe Terminal"})
             QTRY_VERIFY(first(manager, title).value("x").toInt() < 1120 && window(title));
         QCOMPARE(window("Native Probe Terminal"), terminalWindow);
+        manager.moveWindow(terminalWindow, 300, 310);
 
         manager.setDisplayLayout(*layout);
         QTRY_VERIFY(visualItem(scene.view.contentItem(), "desktop-menu-bar-HEADLESS-2"));
-        QVERIFY(local(right).isEmpty());
+        QTRY_COMPARE(position("Native Probe Grouped second"), browserHome);
+        QCOMPARE(position("Native Probe Terminal"), QPoint(300, 310));
+        QCOMPARE(local(right).size(), 1); // Both browser windows are back.
         manager.moveWindow(terminalWindow, 1420, 200);
-        QTRY_COMPARE(local(right).size(), 1);
-        const auto terminalId = local(right).first().toMap().value("id").toULongLong();
+        QTRY_COMPARE(local(right).size(), 2);
+        qulonglong terminalId = 0;
+        for (const auto &app : local(right))
+            if (app.toMap().value("id").toULongLong() != grouped)
+                terminalId = app.toMap().value("id").toULongLong();
         QVERIFY(terminalId);
         manager.activateMonitorApplication(right, terminalId);
         QCOMPARE(manager.activeWindowId(), terminalWindow);

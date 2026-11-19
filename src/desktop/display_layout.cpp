@@ -116,6 +116,23 @@ QRect DisplayLayout::screenForWindow(QRect window) const
     }
     return best;
 }
+const DisplayOutput *DisplayLayout::matchingOutput(const DisplayOutput &previous) const
+{
+    const DisplayOutput *match = nullptr;
+    bool ambiguous = false;
+    for (const auto &output : m_outputs)
+    {
+        if (output.name == previous.name &&
+            (previous.edid.isEmpty() || previous.edid == output.edid))
+            return &output;
+        if (!previous.edid.isEmpty() && previous.edid == output.edid)
+        {
+            ambiguous = match != nullptr;
+            match = &output;
+        }
+    }
+    return ambiguous ? nullptr : match;
+}
 QPoint DisplayLayout::reachablePosition(QPoint requested, QSize contentSize, bool fitWhole) const
 {
     // Keep a title-bar grip on a real display, including layouts with gaps.
@@ -135,6 +152,10 @@ QPoint DisplayLayout::reachablePosition(QPoint requested, QSize contentSize, boo
     auto screen=screenForWindow(grip);
     for(const auto &candidate:screens)
         if(candidate.contains(grip)) { screen=candidate; break; }
+    return reachablePositionOn(screen, requested, contentSize, fitWhole);
+}
+QPoint DisplayLayout::reachablePositionOn(QRect screen, QPoint requested, QSize contentSize, bool fitWhole)
+{
     const int top=screen.y()+platinumMenuBarHeight;
     const int right=screen.x()+screen.width()-(fitWhole?contentSize.width()+6:80);
     const int bottom=screen.y()+screen.height()-(fitWhole?contentSize.height()+27:25);
