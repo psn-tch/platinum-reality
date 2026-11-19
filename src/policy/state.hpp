@@ -50,6 +50,8 @@ struct State
     std::map<ApplicationId, ApplicationState> applications;
     std::map<WindowId, WindowState> windows;
     std::vector<ApplicationId> applications_back_to_front;
+    // A window raise on one output must not restack another output's windows.
+    std::vector<WindowId> window_stack;
     Context active;
     std::optional<MenuTracking> menu;
     std::optional<WindowMove> move;

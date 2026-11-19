@@ -4195,6 +4195,121 @@ class DesktopTests : public QObject
         QTest::keyClick(&view, Qt::Key_Escape);
         QTRY_VERIFY(!panel->property("visible").toBool());
     }
+    void eachMonitorHasAnAppleMenuAndOwnFinderFocus()
+    {
+        QTemporaryDir root;
+        QQuickView view;
+        view.setResizeMode(QQuickView::SizeRootObjectToView);
+        view.resize(1700, 760);
+        NativeManager manager(nullptr, &view, root.path(), root.filePath("profile"), {});
+        view.rootContext()->setContextProperty("manager", &manager);
+        view.setSource(QUrl("qrc:/desktop/src/desktop/Desktop.qml"));
+        QVERIFY(view.status() != QQuickView::Error);
+        const auto clearView = qScopeGuard([&] { view.setSource({}); });
+        view.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&view));
+
+        const QVector<DisplayOutput> outputs{{"Left", {0, 0, 900, 760}, 1, "normal"},
+                                             {"Right", {900, 100, 800, 660}, 1, "normal"}};
+        manager.setDisplayLayout(*DisplayLayout::create(outputs, "Left", DisplayLayout::Mode::Extend));
+        auto *left = visualItem(view.contentItem(), "desktop-menu-bar");
+        auto *right = visualItem(view.contentItem(), "desktop-menu-bar-Right");
+        QVERIFY(left && right);
+        QCOMPARE(right->position(), QPointF(900, 100));
+        QCOMPARE(right->width(), 800.0);
+        auto *popup = visualItem(view.contentItem(), "desktop-menu-popup");
+        QVERIFY(popup);
+        QTest::mouseClick(&view, Qt::LeftButton, {}, QPoint(920, 108));
+        QTRY_VERIFY(popup->isVisible());
+        QCOMPARE(popup->y(), 119.0);
+        QVERIFY(popup->x() >= 900);
+        QVERIFY(popup->x() + popup->width() <= 1700);
+        const auto *about = visualItem(popup, "desktop-command-about");
+        QVERIFY(about && about->isVisible());
+        QTest::mouseClick(&view, Qt::LeftButton, {}, QPoint(450, 310)); // First click dismisses.
+        QTRY_VERIFY(!popup->isVisible());
+
+        // Feed real window-manager events without starting a nested Wayland server.
+        using namespace frankenstein::policy;
+        const ApplicationId shared{manager.m_state.last_application_id + 1};
+        const ApplicationId terminal{shared.value + 1};
+        manager.m_applicationNames[shared.value] = "Browser";
+        manager.m_applicationNames[terminal.value] = "Terminal";
+        manager.dispatch(RegisterApplication{shared});
+        manager.dispatch(RegisterApplication{terminal});
+        const WindowId leftBrowser{manager.m_state.last_window_id + 1};
+        const WindowId rightBrowser{leftBrowser.value + 1};
+        const WindowId rightTerminal{rightBrowser.value + 1};
+        manager.dispatch(RegisterWindow{leftBrowser, shared, {{110, 140}, {330, 220}}, true});
+        manager.dispatch(RegisterWindow{rightBrowser, shared, {{1010, 160}, {330, 220}}, true});
+        manager.dispatch(RegisterWindow{rightTerminal, terminal, {{1130, 180}, {330, 220}}, true});
+        const auto selected = [&](const char *name) { return manager.monitorContext(name).value("window").toULongLong(); };
+        const auto apps = [&](const char *name) {
+            QStringList labels;
+            for (const auto &app : manager.monitorContext(name).value("applications").toList())
+                labels << app.toMap().value("name").toString();
+            labels.sort();
+            return labels;
+        };
+        QCOMPARE(apps("Left"), (QStringList{"Browser"}));
+        QCOMPARE(apps("Right"), (QStringList{"Browser", "Terminal"}));
+        manager.activate(rightTerminal.value);
+        manager.activateMonitorApplication("Left", shared.value);
+        QCOMPARE(manager.activeWindowId(), leftBrowser.value);
+        QCOMPARE(selected("Right"), rightTerminal.value);
+
+        QTest::mouseClick(&view, Qt::LeftButton, {}, QPoint(450, 420));
+        QCOMPARE(manager.focusedOutput(), QString("Left"));
+        QCOMPARE(selected("Left"), qulonglong(0));
+        QCOMPARE(selected("Right"), rightTerminal.value);
+        QCOMPARE(left->property("entries").toList()[1].toMap().value("kind").toString(), QString("desktop-file"));
+        QCOMPARE(right->property("entries").toList()[1].toMap().value("kind").toString(), QString("app-file"));
+        QVERIFY(QMetaObject::invokeMethod(view.rootObject(), "switchApplication", Q_ARG(QVariant, 1)));
+        QCOMPARE(manager.activeWindowId(), leftBrowser.value);
+
+        QTest::mouseClick(&view, Qt::LeftButton, {}, QPoint(1300, 360));
+        QCOMPARE(manager.focusedOutput(), QString("Right"));
+        QCOMPARE(selected("Right"), qulonglong(0));
+        QCOMPARE(selected("Left"), leftBrowser.value);
+        const auto *rightSwitcher = visualItem(right, "application-menu-area");
+        QVERIFY(rightSwitcher);
+        QTest::mouseClick(&view, Qt::LeftButton, {},
+                          rightSwitcher->mapToScene(rightSwitcher->boundingRect().center()).toPoint());
+        QTRY_VERIFY(popup->isVisible());
+        view.grabWindow(); // Lay out the rebuilt popup rows before translating the test click.
+        const auto *browserRow = visualItem(popup, "menu-glyph-Browser");
+        QVERIFY(browserRow);
+        QTest::mouseClick(&view, Qt::LeftButton, {},
+                          browserRow->mapToScene(browserRow->boundingRect().center()).toPoint());
+        QTRY_COMPARE(manager.activeWindowId(), rightBrowser.value);
+        QTRY_VERIFY(!popup->isVisible());
+
+        // Open the browser's File menu on the left while the right browser has focus.
+        QTest::mouseClick(&view, Qt::LeftButton, {}, QPoint(48, 8));
+        QTRY_VERIFY(popup->isVisible());
+        QCOMPARE(manager.activeWindowId(), leftBrowser.value);
+        manager.dispatch(SetPosition{leftBrowser, {1210, 300}});
+        QTRY_VERIFY(!popup->isVisible());
+        QVERIFY(apps("Left").isEmpty());
+        QCOMPARE(apps("Right"), (QStringList{"Browser", "Terminal"}));
+        manager.activate(rightBrowser.value);
+        manager.activate(rightTerminal.value);
+        manager.activateMonitorApplication("Left", shared.value);
+        QCOMPARE(manager.activeWindowId(), rightTerminal.value); // No remote fallback from a stale list.
+        manager.activateMonitorApplication("Right", shared.value);
+        QCOMPARE(manager.activeWindowId(), rightBrowser.value); // MRU among the local browsers.
+
+        manager.setDisplayLayout(*DisplayLayout::create(outputs, "Right", DisplayLayout::Mode::Extend));
+        QTRY_COMPARE(visualItem(view.contentItem(), "desktop-menu-bar")->position(), QPointF(900, 100));
+        QVERIFY(visualItem(view.contentItem(), "desktop-menu-bar-Left"));
+        QCOMPARE(selected("Right"), rightBrowser.value);
+        manager.setDisplayLayout(*DisplayLayout::create(outputs, "Right", DisplayLayout::Mode::Mirror));
+        QTRY_VERIFY(!visualItem(view.contentItem(), "desktop-menu-bar-Left"));
+        QCOMPARE(visualItem(view.contentItem(), "desktop-menu-bar")->position(), QPointF(0, 0));
+        manager.setDisplayLayout(DisplayLayout::single(view.size()));
+        QTRY_VERIFY(!visualItem(view.contentItem(), "desktop-menu-bar-Left"));
+        QVERIFY(visualItem(view.contentItem(), "desktop-menu-bar"));
+    }
     void eachMonitorHasItsOwnDesktopPictureNeverOneSpreadAcrossThem()
     {
         // Lily Hewitt, 2026-11-06: "i'd like my wallpaper to not be stretched across two monitors", and

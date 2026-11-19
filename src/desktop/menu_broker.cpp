@@ -129,7 +129,7 @@ void MenuRegistrar::UnregisterWindow(uint id)
 {
     emit WindowUnregistered(id);
 }
-MenuBroker::MenuBroker(bool enabled, QObject *parent) : QObject(parent), m_busEnabled(enabled)
+MenuBroker::MenuBroker(bool enabled, QObject *parent, bool registerService) : QObject(parent), m_busEnabled(enabled)
 {
     if (!enabled)
         return;
@@ -153,6 +153,8 @@ MenuBroker::MenuBroker(bool enabled, QObject *parent) : QObject(parent), m_busEn
                 m_menus.clear();
                 emit changed();
             });
+    if (!registerService)
+        return;
     if (bus.registerService("com.canonical.AppMenu.Registrar"))
     {
         auto *registrar = new MenuRegistrar(this);

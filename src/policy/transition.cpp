@@ -68,6 +68,8 @@ WindowId modal_target(const State &state, WindowId window)
             const auto &candidate = state.windows.at(*it);
             if (!candidate.modal || *it == window || descendant(state, window, *it))
                 continue;
+            if (state.screens.size() > 1 && window_screen(state, *it) != window_screen(state, window))
+                continue;
             if (nested && !descendant(state, *it, window))
                 continue;
             if (!candidate.parent || descendant(state, window, *candidate.parent))
@@ -93,6 +95,18 @@ void raise_window(State &state, WindowId window)
             group.push_back(id);
     std::erase_if(order, [&](auto id) { return descendant(state, id, window); });
     order.insert(order.end(), group.begin(), group.end());
+}
+
+void raise_window_stack(State &state, WindowId root)
+{
+    std::vector<WindowId> family;
+    std::erase_if(state.window_stack, [&](auto id) {
+        if (!descendant(state, id, root))
+            return false;
+        family.push_back(id);
+        return true;
+    });
+    state.window_stack.insert(state.window_stack.end(), family.begin(), family.end());
 }
 
 void set_family_workspace(State &state, WindowId root, std::uint32_t workspace)
@@ -235,6 +249,9 @@ bool valid_state(const State &state)
     }
     if (windows.size() != state.windows.size())
         return false;
+    if (state.window_stack.size() != windows.size() ||
+        std::set<WindowId>(state.window_stack.begin(), state.window_stack.end()) != windows)
+        return false;
     for (const auto &[id, window] : state.windows)
     {
         if (id.value == 0 || id.value > state.last_window_id ||
@@ -341,7 +358,10 @@ Rejection apply_event(State &state, const Event &input)
                 if (state.menu && state.menu->captured_context.application == event.application)
                     state.menu.reset();
                 for (const auto window : it->second.windows_back_to_front)
+                {
                     state.windows.erase(window);
+                    std::erase(state.window_stack, window);
+                }
                 state.applications.erase(it);
                 std::erase(state.applications_back_to_front, event.application);
                 if (state.active.application == event.application)
@@ -375,6 +395,10 @@ Rejection apply_event(State &state, const Event &input)
                                       WindowState{event.application, event.geometry,
                                                   event.shade_eligible && !event.modal, false,
                                                   event.parent, event.modal, workspace});
+                if (event.parent || event.modal)
+                    state.window_stack.push_back(event.window);
+                else
+                    state.window_stack.insert(state.window_stack.begin(), event.window);
                 // Add below existing windows; activation is an explicit event.
                 if (event.parent || event.modal)
                     app->second.windows_back_to_front.push_back(event.window);
@@ -400,6 +424,7 @@ Rejection apply_event(State &state, const Event &input)
                     return Rejection::unknown_window;
                 const auto app_id = it->second.application;
                 const auto parent = it->second.parent;
+                const auto screen = window_screen(state, event.window);
                 auto &app = state.applications.at(app_id);
                 if (state.menu && state.menu->captured_context.window == event.window)
                     state.menu.reset();
@@ -407,6 +432,7 @@ Rejection apply_event(State &state, const Event &input)
                 if (app.last_selected_window == event.window)
                     app.last_selected_window.reset();
                 state.windows.erase(it);
+                std::erase(state.window_stack, event.window);
                 for (auto &[id, window] : state.windows)
                 {
                     (void)id;
@@ -415,8 +441,13 @@ Rejection apply_event(State &state, const Event &input)
                 }
                 if (state.active.window == event.window)
                 {
-                    state.active.window = selected_window(state, app_id);
-                    state.active.desktop = app.owns_desktop && !state.active.window;
+                    if (state.screens.size() > 1)
+                        select_shown(state, screen);
+                    else
+                    {
+                        state.active.window = selected_window(state, app_id);
+                        state.active.desktop = app.owns_desktop && !state.active.window;
+                    }
                 }
                 // A windowless application remains registered and can own menus.
             }
@@ -597,6 +628,7 @@ Rejection apply_event(State &state, const Event &input)
                     it->second.collapsed = false;
                 }
                 raise_window(state, event.window);
+                raise_window_stack(state, event.window);
                 auto &app = state.applications.at(it->second.application);
                 if (state.active.application == it->second.application &&
                     (!state.active.desktop || event.modal))
@@ -757,6 +789,13 @@ KeyboardFocus desired_focus(const State &state)
 std::vector<WindowId> visible_order(const State &state)
 {
     std::vector<WindowId> order;
+    if (state.screens.size() > 1)
+    {
+        for (auto id : state.window_stack)
+            if (presentation(state, id) != Presentation::hidden)
+                order.push_back(id);
+        return order;
+    }
     for (const auto id : state.applications_back_to_front)
     {
         const auto &app = state.applications.at(id);
@@ -872,7 +911,19 @@ Transition transition(const State &before, const EventEnvelope &input)
     }
     result.rejection = apply_event(result.next, input.event);
     if (result.rejection == Rejection::none)
+    {
+        if (before.screens.size() == 1 && result.next.screens.size() > 1)
+        {
+            result.next.window_stack.clear();
+            for (auto app : result.next.applications_back_to_front)
+                for (auto window : result.next.applications.at(app).windows_back_to_front)
+                    result.next.window_stack.push_back(window);
+        }
         settle_workspaces(result.next);
+        if (result.next.active.window &&
+            (result.next.active.window != before.active.window || std::holds_alternative<ActivateWindow>(input.event)))
+            raise_window_stack(result.next, family_root(result.next, *result.next.active.window));
+    }
     // Focus changes, hiding/closing a client, menus and shade/relationship changes
     // cancel a grab rather than leaving a stale outline or committing to a new target.
     if (result.next.move)
