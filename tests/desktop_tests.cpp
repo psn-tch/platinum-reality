@@ -4303,7 +4303,11 @@ class DesktopTests : public QObject
         QTRY_COMPARE(visualItem(view.contentItem(), "desktop-menu-bar")->position(), QPointF(900, 100));
         QVERIFY(visualItem(view.contentItem(), "desktop-menu-bar-Left"));
         QCOMPARE(selected("Right"), rightBrowser.value);
+        QTest::mouseClick(&view, Qt::LeftButton, {}, QPoint(920, 108));
+        QTRY_VERIFY(popup->isVisible());
         manager.setDisplayLayout(*DisplayLayout::create(outputs, "Right", DisplayLayout::Mode::Mirror));
+        QTRY_VERIFY(!popup->isVisible());
+        QVERIFY(!manager.menuOpen());
         QTRY_VERIFY(!visualItem(view.contentItem(), "desktop-menu-bar-Left"));
         QCOMPARE(visualItem(view.contentItem(), "desktop-menu-bar")->position(), QPointF(0, 0));
         manager.setDisplayLayout(DisplayLayout::single(view.size()));

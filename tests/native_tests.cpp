@@ -1508,6 +1508,52 @@ class NativeTests : public QObject
         QCOMPARE(manager.activeWindowId(), secondWindow);
         manager.activateMonitorApplication(right, grouped);
         QCOMPARE(manager.activeWindowId(), secondWindow); // The most recent local window.
+
+        // Fullscreen covers just the window's monitor, including when focus moves
+        // to Finder on the other monitor. Leaving fullscreen restores that bar.
+        auto *leftBar = visualItem(scene.view.contentItem(), "desktop-menu-bar");
+        QVERIFY(leftBar);
+        manager.activate(terminalWindow);
+        const QDBusReply<bool> fullscreen = terminalProbe.call("FullScreenOn", right);
+        QVERIFY(fullscreen.isValid() && fullscreen.value());
+        QTRY_VERIFY(first(manager, "Native Probe Terminal").value("fullScreen").toBool());
+        QTRY_VERIFY(!rightBar->isVisible());
+        QVERIFY(leftBar->isVisible());
+        QTest::mouseClick(&scene.view, Qt::LeftButton, {}, QPoint(850, 420));
+        QTRY_COMPARE(selection(left), qulonglong(0));
+        QCOMPARE(selection(right), terminalWindow);
+        QVERIFY(!rightBar->isVisible());
+        QTest::mouseClick(&scene.view, Qt::LeftButton, {}, QPoint(20, 8));
+        QTRY_VERIFY(manager.menuOpen());
+        QTest::keyClick(&scene.view, Qt::Key_Escape);
+        QTRY_VERIFY(!manager.menuOpen());
+        QVERIFY(terminalProbe.call("SetFullScreen", false).type() == QDBusMessage::ReplyMessage);
+        QTRY_VERIFY(!first(manager, "Native Probe Terminal").value("fullScreen").toBool());
+        QTRY_VERIFY(rightBar->isVisible());
+
+        // Withdraw a logical output while its menu is open, as the supervisor
+        // would report after an unplug. The actual displays remain untouched.
+        QTest::mouseClick(&scene.view, Qt::LeftButton, {}, QPoint(1140, 8));
+        QTRY_VERIFY(manager.menuOpen());
+        const auto remaining = DisplayLayout::create({{left, {0, 0, 1120, 760}, 1.5, "normal"}},
+                                                    left, DisplayLayout::Mode::Extend);
+        QVERIFY(remaining);
+        manager.setDisplayLayout(*remaining);
+        QTRY_VERIFY(!manager.menuOpen());
+        QTRY_VERIFY(!visualItem(scene.view.contentItem(), "desktop-menu-bar-HEADLESS-2"));
+        for (const auto &title : {"Native Probe Grouped", "Native Probe Grouped second", "Native Probe Terminal"})
+            QTRY_VERIFY(first(manager, title).value("x").toInt() < 1120 && window(title));
+        QCOMPARE(window("Native Probe Terminal"), terminalWindow);
+
+        manager.setDisplayLayout(*layout);
+        QTRY_VERIFY(visualItem(scene.view.contentItem(), "desktop-menu-bar-HEADLESS-2"));
+        QVERIFY(local(right).isEmpty());
+        manager.moveWindow(terminalWindow, 1420, 200);
+        QTRY_COMPARE(local(right).size(), 1);
+        const auto terminalId = local(right).first().toMap().value("id").toULongLong();
+        QVERIFY(terminalId);
+        manager.activateMonitorApplication(right, terminalId);
+        QCOMPARE(manager.activeWindowId(), terminalWindow);
     }
     void nativeClientsSeeMonitorsAndKeepOutputMembership()
     {

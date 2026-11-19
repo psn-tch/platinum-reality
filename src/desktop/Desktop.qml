@@ -1404,7 +1404,8 @@ Rectangle {
             else if(!manager.menuOpen && (desktop.openMenu>=0 || desktop.exportPopup || desktop.stripModule!==""))desktop.closeMenu(false)
         }
         function onDisplayLayoutChanged() {
-            if(desktop.openMenu>=0 && desktop.multipleMenuBars)desktop.closeMenu()
+            // menuOutput still names the old display when Extend drops to one screen.
+            if(desktop.openMenu>=0 && (desktop.menuOutput || desktop.multipleMenuBars))desktop.closeMenu()
         }
     }
     // While a menu bar or Control Strip menu is open, a click anywhere else (a window included)
