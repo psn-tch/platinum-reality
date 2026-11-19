@@ -10,8 +10,8 @@ ShellDialog {
     // What Add To Launcher did, shown until another application is chosen.
     property string status: ""
     readonly property var selected: {let count = catalog.count; return catalog.item(applicationList.currentIndex)}
-    width: Math.min(620, parent.width - 32)
-    height: Math.min(510, parent.height - 54)
+    width: Math.min(620, (documentPath === "" ? placementRect.width : parent.width) - 32)
+    height: Math.min(510, (documentPath === "" ? placementRect.height : parent.height) - 54)
     title: documentPath === "" ? "Applications" : "Open With"
     standardButtons: Dialog.Open | Dialog.Cancel
     acceptEnabled: Boolean(selected.launchable) && !catalog.busy

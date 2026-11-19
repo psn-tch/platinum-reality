@@ -1200,6 +1200,17 @@ QString NativeManager::focusedOutput() const
         return windowMonitor(*m_state.active.window);
     return QString::fromStdString(m_state.screens.at(currentScreen()).screen.name);
 }
+QString NativeManager::pointerOutput() const
+{
+    const auto layout = effectiveDisplayLayout();
+    const auto pointer = layout.hostToDesktop(m_view->mapFromGlobal(QCursor::pos()).toPointF());
+    if (!pointer || layout.mode() == DisplayLayout::Mode::Mirror)
+        return layout.primary();
+    for (const auto &output : layout.outputs())
+        if (output.logical.contains(pointer->toPoint()))
+            return output.name;
+    return layout.primary();
+}
 
 qulonglong NativeManager::monitorWindow(const QString &output) const
 {

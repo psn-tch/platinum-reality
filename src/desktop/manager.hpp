@@ -442,6 +442,7 @@ class NativeManager final : public QAbstractListModel
     Q_INVOKABLE bool activateDesktopAt(int x, int y);
     Q_INVOKABLE bool activateDesktopOn(const QString &output);
     Q_INVOKABLE QString focusedOutput() const;
+    Q_INVOKABLE QString pointerOutput() const;
     Q_INVOKABLE QString outputAt(int x, int y) const;
     Q_INVOKABLE QVariantMap monitorContext(const QString &output) const;
     Q_INVOKABLE bool activateMonitorWindow(const QString &output, qulonglong id);

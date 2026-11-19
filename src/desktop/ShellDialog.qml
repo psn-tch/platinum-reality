@@ -10,6 +10,7 @@ Dialog {
     property bool cancelIsDefault: false
     // Alerts (confirmations, messages, pairing questions) play the alert sound when they open.
     property bool alertSound: false
+    property rect placementRect: sessionManager.primaryDisplayRect
     function releaseInput() {
         let token = inputToken
         inputToken = 0
@@ -17,8 +18,8 @@ Dialog {
     }
     modal: true
     focus: true
-    x:sessionManager.primaryDisplayRect.x+Math.max(0,(sessionManager.primaryDisplayRect.width-width)/2)
-    y:sessionManager.primaryDisplayRect.y+Math.max(0,(sessionManager.primaryDisplayRect.height-height)/2)
+    x:placementRect.x+Math.max(0,(placementRect.width-width)/2)
+    y:placementRect.y+Math.max(0,(placementRect.height-height)/2)
     padding: 16
     font.pixelSize: 12
     closePolicy: Popup.CloseOnEscape

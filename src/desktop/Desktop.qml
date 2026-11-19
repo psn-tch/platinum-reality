@@ -95,6 +95,15 @@ Rectangle {
         }
         return primary
     }
+    function placementForOutput(output) {
+        const screen=menuOutputs.find(function(o){return o.name===output})
+        return screen ? Qt.rect(screen.x,screen.y,screen.width,screen.height) : manager.primaryDisplayRect
+    }
+    function browseApplications(document) {
+        if(applicationBrowser.visible || manager.shellModal)return
+        applicationBrowser.placementOutput=document ? "" : manager.pointerOutput()
+        applicationBrowser.browse(document)
+    }
     function shellForOutput(output,context) {
         if(!multipleMenuBars || !output)return currentShellWindow()
         const shell=shellSelections[output]
@@ -333,7 +342,7 @@ Rectangle {
         else if(action==="snapshot")manager.launchSnapshot()
         else if(action==="app-store")manager.launchAppStore()
         else if(action==="screenshot")takeScreenshot()
-        else if(action==="applications")applicationBrowser.browse("")
+        else if(action==="applications")browseApplications("")
         else if(action==="appearance")appearanceDialog.edit()
         else if(action==="desktop-picture")desktopPictureDialog.edit()
         else if(action==="monitors")monitorsPanel.edit()
@@ -373,7 +382,7 @@ Rectangle {
         else if(action==="clear-recent-documents")manager.clearRecentDocuments()
         else if(action==="open-favorite"){if(manager.favorites().some(function(f){return f.target===applicationId && f.folder}))manager.launchFinder(applicationId);else manager.requestOpenDocument(applicationId)}
         else if(action==="add-to-favorites")manager.addFavorites(desktopFiles.selectedPaths())
-        else if(action==="launcher")launcherWindow.open()
+        else if(action==="launcher")launcherWindow.openOnOutput(manager.pointerOutput())
         else if(action==="add-to-launcher")manager.addToLauncher(desktopFiles.selectedPaths())
         else if(action==="launcher-items")manager.launchFinder(manager.launcherFolder())
         else if(action==="system-profiler")systemProfilerWindow.open()
@@ -569,7 +578,8 @@ Rectangle {
     function activateListedApplication(id,output = "") {
         if(String(id).startsWith("shell:")) {
             if(output && !applicationsFor(output).some(function(a){return a.id===id}))return
-            dispatchShellCommand(String(id).slice(6),0)
+            if(id==="shell:launcher")launcherWindow.open()
+            else dispatchShellCommand(String(id).slice(6),0)
         } else if(multipleMenuBars && output)manager.activateMonitorApplication(output,id)
         else manager.activateApplication(id)
     }
@@ -1343,7 +1353,7 @@ Rectangle {
     Shortcut {sequence:"Ctrl+Alt+Escape";autoRepeat:false;enabled:manager.pointerCaptured;onActivated:manager.releasePointerCapture()}
     // Super is Command (Lily Hewitt, D06); Command-D stays Duplicate, so Applications keeps Lily Hewitt's Alt+D.
     // The other Alt forms are their earlier explicit requests, kept as aliases.
-    Shortcut {sequence:"Alt+D";autoRepeat:false;enabled:!manager.shellModal && !manager.nativeDragging;onActivated:{desktop.closeMenu();applicationBrowser.browse("")}}
+    Shortcut {sequence:"Alt+D";autoRepeat:false;enabled:!manager.shellModal && !manager.nativeDragging;onActivated:{desktop.closeMenu();desktop.browseApplications("")}}
     Shortcut {sequences:["Meta+Q","Alt+Q"];autoRepeat:false;enabled:!manager.shellModal && !manager.menuOpen && !manager.nativeDragging;onActivated:manager.requestQuitActiveApplication()}
     Shortcut {sequences:["Meta+Shift+S","Alt+Shift+S"];autoRepeat:false;enabled:!manager.shellModal && !manager.nativeDragging;onActivated:desktop.takeScreenshot()}
     // Shift-3 and Shift-4 arrive as # and $ on most layouts.
@@ -1389,7 +1399,7 @@ Rectangle {
     Connections {
         target: manager
         function onErrorOccurred(message) { desktop.statusMessage = message }
-        function onOpenWithRequested(document) {applicationBrowser.browse(document)}
+        function onOpenWithRequested(document) {desktop.browseApplications(document)}
         function onControlPanelRequested(action) {desktop.dispatchShellCommand(action,0)}
         function onFocusDesktop() {
             let w=desktop.multipleMenuBars ? desktop.shellForOutput(manager.focusedOutput(),desktop.contextFor(manager.focusedOutput())) : desktop.frontShellWindow
@@ -2009,7 +2019,13 @@ Rectangle {
         visible:desktopFiles.busy;color:"#ddd";border.color:"#333"
         Text {id:operationLabel;anchors.centerIn:parent;text:desktopFiles.operationStatus;textFormat:Text.PlainText;font.pixelSize:12}
     }
-    ApplicationBrowser {id:applicationBrowser;sessionManager:manager;catalog:manager.applicationCatalog}
+    ApplicationBrowser {
+        id:applicationBrowser
+        property string placementOutput:""
+        sessionManager:manager
+        catalog:manager.applicationCatalog
+        placementRect:desktop.placementForOutput(placementOutput)
+    }
     ScreenshotDialog {id:screenshotDialog;sessionManager:manager;tool:manager.screenshots}
     // Command-Shift-4's crosshair over the whole desktop. Escape, another button or a click without
     // a drag copies nothing.
@@ -2362,10 +2378,22 @@ Rectangle {
     property var launcherReturnWindow:null
     LauncherWindow {
         id:launcherWindow
+        property string placementOutput:""
+        readonly property rect launchArea:desktop.placementForOutput(placementOutput)
+        function launchX() { return launchArea.x+Math.max(8,Math.round((launchArea.width-width)/2)) }
+        function launchY() { return launchArea.y+Math.max(30,launchArea.height-height-60) }
+        function openOnOutput(output) {
+            if(desktop.multipleMenuBars && output!==manager.screenAt(Qt.rect(x,y,width,height))) {
+                placementOutput=output
+                x=Qt.binding(launchX)
+                y=Qt.binding(launchY)
+            }
+            open()
+        }
         source:manager
         z:front?3994:desktop.belowPasswordBox(launcherWindow,0.79)
-        x:manager.primaryDisplayRect.x+Math.max(8,Math.round((manager.primaryDisplayRect.width-width)/2))
-        y:manager.primaryDisplayRect.y+Math.max(30,manager.primaryDisplayRect.height-height-60)
+        x:launchX()
+        y:launchY()
         onRaised:{
             let previous=desktop.frontShellWindow
             if(previous && previous!==launcherWindow && previous.visible)desktop.launcherReturnWindow=previous

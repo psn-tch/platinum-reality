@@ -1,4 +1,5 @@
 #include <QDateTime>
+#include <QCursor>
 #include "applications/application_catalog.hpp"
 #include "desktop/appearance_settings.hpp"
 #include "desktop/alert_sounds.hpp"
@@ -4194,6 +4195,60 @@ class DesktopTests : public QObject
         QVERIFY(!item("sound-startup-play")->isEnabled());
         QTest::keyClick(&view, Qt::Key_Escape);
         QTRY_VERIFY(!panel->property("visible").toBool());
+    }
+    void launchersOpenOnThePointerMonitorWithoutChangingThePrimaryDisplay()
+    {
+        QTemporaryDir root;
+        QQuickView view;
+        view.setResizeMode(QQuickView::SizeRootObjectToView);
+        view.resize(1700, 760);
+        NativeManager manager(nullptr, &view, root.path(), root.filePath("profile"), {});
+        view.rootContext()->setContextProperty("manager", &manager);
+        view.setSource(QUrl("qrc:/desktop/src/desktop/Desktop.qml"));
+        QVERIFY(view.status() != QQuickView::Error);
+        const auto clearView = qScopeGuard([&] { view.setSource({}); });
+        const auto originalCursor = QCursor::pos();
+        const auto restorePointer = qScopeGuard([&] { QCursor::setPos(originalCursor); });
+        view.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&view));
+        const DisplayOutput left{"Left", {0, 0, 900, 760}};
+        const DisplayOutput right{"Right", {900, 100, 800, 660}};
+        const auto layout = DisplayLayout::create({left, right}, left.name, DisplayLayout::Mode::Extend);
+        QVERIFY(layout);
+        manager.setDisplayLayout(*layout);
+        QVERIFY(manager.activateDesktopOn(left.name));
+        QCursor::setPos(view.mapToGlobal(QPoint(1150, 250)));
+        QCOMPARE(manager.focusedOutput(), left.name);
+        QCOMPARE(manager.pointerOutput(), right.name);
+        const auto dispatch = [&](const char *name) {
+            return QMetaObject::invokeMethod(view.rootObject(), "dispatchShellCommand",
+                                             Q_ARG(QVariant, QVariant(name)), Q_ARG(QVariant, 0));
+        };
+        auto *browser = view.rootObject()->findChild<QObject *>("application-browser");
+        QVERIFY(browser);
+        QTest::keyClick(&view, Qt::Key_D, Qt::AltModifier);
+        QTRY_VERIFY(browser->property("opened").toBool());
+        QCOMPARE(browser->property("x").toReal(), 990.0);
+        QCOMPARE(browser->property("y").toReal(), 175.0);
+        QCursor::setPos(view.mapToGlobal(QPoint(300, 250)));
+        QCOMPARE(browser->property("x").toReal(), 990.0); // Pointer motion leaves the open dialog in place.
+        QTest::keyClick(&view, Qt::Key_Escape);
+        QTRY_VERIFY(!manager.shellModal());
+        QVERIFY(dispatch("applications"));
+        QTRY_VERIFY(browser->property("opened").toBool());
+        QCOMPARE(browser->property("x").toReal(), 140.0);
+        QTest::keyClick(&view, Qt::Key_Escape);
+        QTRY_VERIFY(!manager.shellModal());
+
+        QCursor::setPos(view.mapToGlobal(QPoint(1150, 250)));
+        QVERIFY(dispatch("launcher"));
+        const auto *launcher = visualItem(view.contentItem(), "launcher-window");
+        QVERIFY(launcher && launcher->isVisible());
+        QVERIFY(right.logical.contains(launcher->position().toPoint()));
+        QCursor::setPos(view.mapToGlobal(QPoint(250, 250)));
+        QVERIFY(dispatch("launcher"));
+        QVERIFY(left.logical.contains(launcher->position().toPoint()));
+        QCOMPARE(manager.primaryDisplayRect(), left.logical);
     }
     void rescuedWindowsReturnWithTheirMonitorUnlessMoved()
     {
