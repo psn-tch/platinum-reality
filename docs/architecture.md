@@ -405,3 +405,37 @@ selection nor cancellation mutates file contents or icon placement. Pressing an
 already-selected icon preserves its group for the existing file-transfer path.
 Finder uses Qt's ExtendedSelection with a visible icon-view rubber band. These
 are deliberate native convenience policies, not verified target defaults.
+
+## ROCKY performance audit
+
+The audit covered the window-policy core, Qt Quick shell, Sway session
+supervisor, Finder, application discovery, background services, and startup
+and packaging paths. Potato is the hardware target (Ryzen 5 2600, GTX 970,
+16 GB RAM). The local qualification build uses portable x86-64 Release
+optimization and the existing dependencies.
+
+| Path | Work reduced |
+| --- | --- |
+| Window move | Pointer samples mutate the active preview in constant time. Begin, commit and cancel still use the normal policy transition. A title-bar click skips the framebuffer capture. The first displaced sample captures the desktop once, and the existing thin XOR strips draw the outline. |
+| Extended session | Sway output and relevant window events trigger topology or fullscreen-span checks. The ready, stable idle fallbacks request outputs once per second and the tree once every five seconds, down from four requests per second for each. Startup, unacknowledged topology, and changes awaiting confirmation retain the faster display cadence. |
+| Menu bars | Each switcher constructs rows only for applications with windows on its monitor. The shared clock stops when disabled and skips reformatting minute-only clocks between minute changes. |
+| Finder | Each file model retains up to 4,096 label results and 128 tinted icons. The four existing pixmap sizes amount to approximately 11 MiB of pixel data at the icon limit, before Qt object overhead. |
+| Application catalog | Unfiltered views skip search-string construction. Search ranks each match once, keeping alphabetical order within a rank. Item lookup checks launch availability once per request. |
+
+A local, isolated policy benchmark measured seven runs of 4,000 pointer
+samples for each window count. Both paths used the same Release build and
+produced identical final policy state. On the development laptop the median
+per-sample time went from 2.94 to 0.0015 microseconds with 10 windows, from
+19.61 to 0.0016 with 50, and from 105.04 to 0.0016 with 200. These timings
+cover policy processing. Framebuffer readback, texture uploads and display
+presentation are outside the timed loop.
+
+The filesystem, package and service paths already use workers, watchers or
+bounded polling where suitable. Compatibility polling remains for menu
+providers that omit root-label notifications, volume roots that can appear
+late, and client visibility for idle inhibition. The first-drag framebuffer
+readback and per-strip image uploads still need GPU measurements. Cold-login
+profiling should include the synchronous `locale -a` inventory during desktop
+construction. Boot-to-desktop time, idle CPU and resident memory, and physical
+input-to-frame latency need before-and-after measurements on Potato with its
+NVIDIA driver.

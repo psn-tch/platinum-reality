@@ -45,6 +45,8 @@ input type:touch {
 }
 """
 HEADER = struct.Struct("=6sII")
+SWAY_EVENT_OUTPUT = 0x80000001
+SWAY_EVENT_WINDOW = 0x80000003
 # --start-locked: the user chose KDE at Log In (login-session.py then starts it).
 KDE_SESSION_EXIT = 10
 # The desktop asks for a new desktop in the same session (Restart Desktop after an update).
@@ -1731,10 +1733,10 @@ def run(options):
                 elif "display_error" in state:
                     state.pop("display_error")
                     record()
-                if display_acknowledged(Path(str(display_path)+".applied"), display_session, display_generation):
-                    if state.get("display_applied_generation") != display_generation:
-                        state["display_applied_generation"] = display_generation
-                        record()
+                if state.get("display_applied_generation") != display_generation and display_acknowledged(
+                        Path(str(display_path)+".applied"), display_session, display_generation):
+                    state["display_applied_generation"] = display_generation
+                    record()
 
             if options.experimental_extended:
                 update_displays()
@@ -1817,11 +1819,11 @@ def run(options):
             events = socket.socket(socket.AF_UNIX)
             events.settimeout(2)
             events.connect(str(backend_ipc))
-            payload = b'["binding"]'
+            payload = b'["binding","output","window"]' if options.experimental_extended else b'["binding"]'
             events.sendall(HEADER.pack(b"i3-ipc", len(payload), 2) + payload)
             _, subscribed = receive_ipc(events)
             if not subscribed.get("success"):
-                raise RuntimeError("Backend keybinding subscription failed")
+                raise RuntimeError("Backend event subscription failed")
             server = socket.socket(socket.AF_UNIX)
             server.bind(str(runtime / "control"))
             server.listen(4)
@@ -1944,21 +1946,34 @@ def run(options):
                 idle = start_idle()
             deadline = time.monotonic() + 15
             next_display_poll = 0
+            next_span_check = 0
+            span_generation = 0
             while True:
                 while not stopping and backend.poll() is None and desktop.poll() is None:
-                    inspect_displays = options.experimental_extended and time.monotonic() >= next_display_poll
+                    now = time.monotonic()
+                    inspect_displays = options.experimental_extended and (
+                        now >= next_display_poll or
+                        (display_pending is not None and now >= display_pending["deadline"]))
                     if inspect_displays:
-                        if display_pending is not None and time.monotonic() >= display_pending["deadline"]:
+                        if display_pending is not None and now >= display_pending["deadline"]:
                             revert_display_change("not kept; reverted")
                         update_displays()
-                        next_display_poll = time.monotonic()+0.25
+                        awaiting_display = (not state["ready"] or display_pending is not None or
+                                            state.get("display_applied_generation") != display_generation)
+                        # Output events drive refreshes. A fallback covers lid state and
+                        # out-of-band preference changes that don't generate an output event.
+                        next_display_poll = time.monotonic() + (0.25 if awaiting_display else 1)
                     reconcile_lock()
                     if idle and idle.poll() is not None:
                         raise RuntimeError("Idle/lock monitor stopped; see idle.txt")
-                    if not state["ready"] or inspect_displays:
+                    if not state["ready"] or (options.experimental_extended and
+                            (span_generation != display_generation or now >= next_span_check)):
                         tree = ipc(backend_ipc, 4)
                         windows = [n for n in nodes(tree) if n.get("app_id") and n.get("visible")]
                         if options.experimental_extended:
+                            span_generation = display_generation
+                            # Recover even if a backend change doesn't emit a window event.
+                            next_span_check = time.monotonic() + 5
                             for window in windows:
                                 if window.get("fullscreen_mode") != 2:
                                     identity = window.get("id")
@@ -1978,8 +1993,13 @@ def run(options):
                     readable, _, _ = select.select([server, events], [], [], 0.1)
                     for peer in readable:
                         if peer is events:
-                            _, event = receive_ipc(events)
-                            if event.get("binding", {}).get("command") == "nop platinum-lock":
+                            kind, event = receive_ipc(events)
+                            if kind == SWAY_EVENT_OUTPUT:
+                                next_display_poll = 0
+                            elif kind == SWAY_EVENT_WINDOW and event.get("change") in (
+                                    "new", "close", "focus", "move", "fullscreen_mode"):
+                                next_span_check = 0
+                            elif event.get("binding", {}).get("command") == "nop platinum-lock":
                                 note("lock: Ctrl+Alt+L")
                                 # Also a recovery key for an unresponsive lock UI; a second
                                 # invocation must never require terminating the whole desktop.

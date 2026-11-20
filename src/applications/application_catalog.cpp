@@ -164,11 +164,10 @@ QVariantMap ApplicationCatalog::item(int row) const
 {
     if (row < 0 || row >= count())
         return {};
-    return {{"id", data(index(row), IdRole)}, {"name", data(index(row), NameRole)},
-             {"description", data(index(row), DescriptionRole)},
-             {"launchable", data(index(row), LaunchableRole)},
-             {"reason", data(index(row), ReasonRole)},
-             {"file", m_entries[m_visible[row]].filename}};
+    const auto &entry = m_entries[m_visible[row]];
+    const auto unavailable = reason(entry);
+    return {{"id", entry.id}, {"name", entry.name}, {"description", entry.comment},
+            {"launchable", unavailable.isEmpty()}, {"reason", unavailable}, {"file", entry.filename}};
 }
 void ApplicationCatalog::setQuery(QString query)
 {
@@ -229,22 +228,29 @@ void ApplicationCatalog::filter()
     beginResetModel();
     m_visible.clear();
     const auto terms = m_query.simplified().split(' ', Qt::SkipEmptyParts);
+    const auto query = terms.join(' ');
+    const bool searching = !terms.isEmpty();
+    QVector<int> ranks(searching ? m_entries.size() : 0);
     for (int i = 0; i < m_entries.size(); ++i)
     {
         const auto &entry = m_entries[i];
-        const auto searchable = entry.name + " " + entry.genericName + " " + entry.comment + " " + entry.keywords.join(' ');
-        if (entry.showHere && matchesDocument(entry) &&
-            std::all_of(terms.begin(), terms.end(), [&](const auto &term)
-                        { return searchable.contains(term, Qt::CaseInsensitive); }))
-            m_visible.push_back(i);
+        if (!entry.showHere || !matchesDocument(entry))
+            continue;
+        if (searching)
+        {
+            const auto searchable = entry.name + " " + entry.genericName + " " + entry.comment + " " +
+                                    entry.keywords.join(' ');
+            if (!std::all_of(terms.begin(), terms.end(), [&](const auto &term)
+                             { return searchable.contains(term, Qt::CaseInsensitive); }))
+                continue;
+            ranks[i] = nameRank(entry.name, query);
+        }
+        m_visible.push_back(i);
     }
     // Entries are alphabetical; a stable sort keeps that order within each rank.
-    if (!terms.isEmpty())
-    {
-        const auto query = terms.join(' ');
+    if (searching)
         std::stable_sort(m_visible.begin(), m_visible.end(), [&](int a, int b)
-                         { return nameRank(m_entries[a].name, query) < nameRank(m_entries[b].name, query); });
-    }
+                         { return ranks[a] < ranks[b]; });
     endResetModel();
     emit countChanged();
 }

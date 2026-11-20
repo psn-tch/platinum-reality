@@ -894,6 +894,16 @@ std::optional<std::uint32_t> next_workspace_among(std::uint32_t current, const s
     return std::nullopt;
 }
 
+bool update_move_preview(State &state, WindowId window, Point position)
+{
+    if (!state.move || state.move->window != window || state.move->preview == position ||
+        state.revision == std::numeric_limits<std::uint64_t>::max())
+        return false;
+    state.move->preview = position;
+    ++state.revision;
+    return true;
+}
+
 Transition transition(const State &before, const EventEnvelope &input)
 {
     Transition result{before, Status::no_change, Rejection::none, {}};

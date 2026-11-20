@@ -97,6 +97,9 @@ struct Transition
 [[nodiscard]] std::optional<std::uint32_t> next_occupied_workspace(const State &state, std::size_t screen,
                                                                    int step);
 [[nodiscard]] std::vector<WindowId> visible_order(const State &state);
+// The compositor owns a valid State and has already accepted BeginWindowMove.
+// Only the outline changes here; commit and cancellation still use transition().
+[[nodiscard]] bool update_move_preview(State &state, WindowId window, Point position);
 [[nodiscard]] Transition transition(const State &before, const EventEnvelope &input);
 
 } // namespace frankenstein::policy
