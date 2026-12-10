@@ -57,8 +57,12 @@ def main():
     command = ["cargo", "build", "--release", "--locked", "--features", "fontconfig", "--jobs", "4"]
     # Paths inside the binary name the project, not the folder it happened to be built in.
     environment = dict(os.environ)
-    environment["RUSTFLAGS"] = (environment.get("RUSTFLAGS", "") +
-                                f" --remap-path-prefix={source}=/usr/src/xwayland-satellite").strip()
+    encoded = environment.get("CARGO_ENCODED_RUSTFLAGS")
+    flags = encoded.split("\x1f") if encoded else []
+    if encoded is None:
+        flags = environment.get("RUSTFLAGS", "").split()
+    flags.append(f"--remap-path-prefix={source}=/usr/src/xwayland-satellite")
+    environment["CARGO_ENCODED_RUSTFLAGS"] = "\x1f".join(flags)
     subprocess.run(command, cwd=source, check=True, env=environment)
     binary = source / "target/release/xwayland-satellite"
     for name in ("LICENSE", "Cargo.lock"):
