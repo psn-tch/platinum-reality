@@ -28,7 +28,7 @@ def main(arguments):
             version = platinum_update.restore_previous(report)
         else:
             version = platinum_update.install(Path(arguments[0]), report)
-    except platinum_update.UpdateError as problem:
+    except (platinum_update.UpdateError, OSError) as problem:
         report({'error': str(problem)})
         return 1
     report({'done': True, 'version': version})

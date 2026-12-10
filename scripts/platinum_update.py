@@ -3,13 +3,18 @@
 Shared by the user's updater (checking, downloading) and the root install helper. Nothing here
 changes the system; see docs/software-update.md for the release format and the trust rules.
 """
+from contextlib import contextmanager
+import ctypes
 from datetime import datetime, timezone
+import fcntl
 import hashlib
 import json
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
+import tempfile
 
 NAME = 'platinum-reality'
 ARCH = 'x86_64'
@@ -185,17 +190,50 @@ def stage(source, staging):
     return staging
 
 
-def keep(package, signature, folder):
-    """Replace the release kept in `folder` (current or previous) with this package and signature.
-    The folder is readable by everyone: Software Update, running as the person logged in, looks
-    there to offer Restore Previous Version. A root-only folder hid that button (2026-11-14). The
-    kept files are signed public releases, and only root changes them."""
-    folder.mkdir(mode=0o755, parents=True, exist_ok=True)
+@contextmanager
+def update_workspace(state):
+    state.mkdir(mode=0o755, parents=True, exist_ok=True)
+    state.chmod(0o755)
+    staging = state / 'staging'
+    staging.mkdir(mode=0o700, exist_ok=True)
+    descriptor = os.open(staging, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        os.fchmod(descriptor, 0o700)
+        try:
+            fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as error:
+            raise UpdateError('Another Platinum Dreams update is already in progress.') from error
+        with tempfile.TemporaryDirectory(dir=staging) as work:
+            yield Path(work)
+    finally:
+        os.close(descriptor)
+
+
+def prepare_kept(package, folder):
+    """Write a complete cache directory before changing a release visible to Software Update."""
+    folder.mkdir(mode=0o755)
+    # The GUI lists the previous directory as the signed-in user, even after an install with umask 077.
     folder.chmod(0o755)
-    for old in folder.iterdir():
-        old.unlink()
-    for path in (package, signature):
-        (folder / path.name).write_bytes(path.read_bytes())
+    for path in (package, Path(str(package) + '.sig')):
+        with path.open('rb') as source, (folder / path.name).open('xb') as target:
+            shutil.copyfileobj(source, target, 1 << 20)
+            target.flush()
+            os.fsync(target.fileno())
+
+
+def publish_kept(prepared, folder):
+    if not folder.exists():
+        prepared.rename(folder)
+        return
+    # Linux can exchange nonempty directories atomically. The old package and signature
+    # stay together in the temporary workspace, where they are removed on exit.
+    at_fdcwd, rename_exchange = -100, 2
+    renameat2 = ctypes.CDLL(None, use_errno=True).renameat2
+    renameat2.argtypes = (ctypes.c_int, ctypes.c_char_p, ctypes.c_int, ctypes.c_char_p, ctypes.c_uint)
+    renameat2.restype = ctypes.c_int
+    if renameat2(at_fdcwd, os.fsencode(prepared), at_fdcwd, os.fsencode(folder), rename_exchange) != 0:
+        error = ctypes.get_errno()
+        raise OSError(error, os.strerror(error), folder)
 
 
 def kept_package(folder):
@@ -226,24 +264,26 @@ def install(source, report, keyring=KEYRING, state=STATE, run=subprocess.run, no
     """Verify the release in `source` and install it with pacman. `report(dict)` receives progress.
     Returns the installed version. Raises UpdateError with a reason the user can act on. Tests
     replace `run`, `current_version`, `missing` and `lock`."""
-    if lock.exists():
-        raise UpdateError('Another program is installing software. Try again when it has finished.')
-    staging = state / 'staging' / datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%S%f')
-    report({'step': 'copy'})
-    try:
-        stage(source, staging)
+    with update_workspace(state) as work:
+        if lock.exists():
+            raise UpdateError('Another program is installing software. Try again when it has finished.')
+        report({'step': 'copy'})
+        staging = stage(source, work / 'release')
         report({'step': 'verify'})
-        release, package = verify_bundle(staging, keyring, current_version(), now)
+        installed = current_version()
+        release, package = verify_bundle(staging, keyring, installed, now)
         needed = missing(package)
         if needed:
             # pacman -Syu alone never installs a dependency that is new to this release.
             raise UpdateError('This release needs software that is not installed (' + ', '.join(needed) +
                               '). Install it first in Terminal with: sudo pacman -Syu ' + ' '.join(needed) +
                               ', then try again.')
-        # The release installed until now becomes the previous one, for Restore Previous Version.
+        # Reserve space for both signed pairs before pacman changes the installed version.
+        prepare_kept(package, work / 'current')
         current = kept_package(state / 'current')
-        if current is not None:
-            keep(current, Path(str(current) + '.sig'), state / 'previous')
+        if (current is not None and package_version(current) == installed
+                and gpg_verify(keyring, current, Path(str(current) + '.sig'))):
+            prepare_kept(current, work / 'previous')
         snapshot = None
         if run(['sh', '-c', 'command -v snapper'], capture_output=True).returncode == 0:
             made = run(['snapper', 'create', '-t', 'pre', '-p', '-c', 'number',
@@ -257,13 +297,14 @@ def install(source, report, keyring=KEYRING, state=STATE, run=subprocess.run, no
         if result.returncode != 0:
             last = (result.stderr or result.stdout).strip().splitlines()[-1:] or ['']
             raise UpdateError('pacman could not install the update: ' + last[0])
-        keep(package, Path(str(package) + '.sig'), state / 'current')
+        try:
+            if (work / 'previous').exists():
+                publish_kept(work / 'previous', state / 'previous')
+            publish_kept(work / 'current', state / 'current')
+        except OSError as error:
+            raise UpdateError(f'Platinum Dreams {release["version"]} was installed, but the rollback '
+                              f'cache could not be updated. {error}') from error
         return release['version']
-    finally:
-        if staging.exists():
-            for path in staging.iterdir():
-                path.unlink()
-            staging.rmdir()
 
 
 def package_version(package):
@@ -274,15 +315,22 @@ def package_version(package):
 
 def restore_previous(report, keyring=KEYRING, state=STATE, run=subprocess.run):
     """Reinstall the release that was installed before the last update (a deliberate downgrade)."""
-    package = kept_package(state / 'previous')
-    if package is None:
-        raise UpdateError('No previous version was kept. (One is kept from the second update on.)')
-    if not gpg_verify(keyring, package, Path(str(package) + '.sig')):
-        raise UpdateError('The kept previous version is not signed by the Platinum Dreams release key.')
-    report({'step': 'install', 'version': package_version(package)})
-    result = pacman_install(run, package, state)
-    if result.returncode != 0:
-        last = (result.stderr or result.stdout).strip().splitlines()[-1:] or ['']
-        raise UpdateError('pacman could not restore the previous version: ' + last[0])
-    keep(package, Path(str(package) + '.sig'), state / 'current')
-    return package_version(package)
+    with update_workspace(state) as work:
+        package = kept_package(state / 'previous')
+        if package is None:
+            raise UpdateError('No previous version was kept. (One is kept from the second update on.)')
+        if not gpg_verify(keyring, package, Path(str(package) + '.sig')):
+            raise UpdateError('The kept previous version is not signed by the Platinum Dreams release key.')
+        prepare_kept(package, work / 'current')
+        version = package_version(package)
+        report({'step': 'install', 'version': version})
+        result = pacman_install(run, package, state)
+        if result.returncode != 0:
+            last = (result.stderr or result.stdout).strip().splitlines()[-1:] or ['']
+            raise UpdateError('pacman could not restore the previous version: ' + last[0])
+        try:
+            publish_kept(work / 'current', state / 'current')
+        except OSError as error:
+            raise UpdateError(f'Platinum Dreams {version} was restored, but the package cache '
+                              f'could not be updated. {error}') from error
+        return version

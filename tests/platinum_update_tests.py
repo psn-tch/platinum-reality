@@ -10,6 +10,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 import unittest
+from unittest import mock
 
 spec = importlib.util.spec_from_file_location(
     'platinum_update', Path(__file__).resolve().parents[1] / 'scripts/platinum_update.py')
@@ -216,6 +217,36 @@ class InstallTests(unittest.TestCase):
             self.install(bundle(self.root / 'fail', self.keys), pacman=Pacman(fail=True))
         self.assertFalse((self.state / 'current').exists())
 
+    def test_a_failed_update_keeps_the_previous_rollback(self):
+        self.install(bundle(self.root / 'one', self.keys))
+        self.install(bundle(self.root / 'two', self.keys, version='0.42-1'), installed='0.41-1')
+        with self.assertRaisesRegex(update.UpdateError, 'conflicting files'):
+            self.install(bundle(self.root / 'three', self.keys, version='0.43-1'),
+                         installed='0.42-1', pacman=Pacman(fail=True))
+        self.assertEqual(update.package_version(update.kept_package(self.state / 'current')), '0.42-1')
+        self.assertEqual(update.restore_previous(self.reports.append, self.keys.keyring,
+                                                 self.state, Pacman()), '0.41-1')
+
+    def test_a_cache_write_failure_leaves_the_previous_package_and_signature(self):
+        self.install(bundle(self.root / 'one', self.keys))
+        self.install(bundle(self.root / 'two', self.keys, version='0.42-1'), installed='0.41-1')
+        next_bundle = bundle(self.root / 'three', self.keys, version='0.43-1')
+        original_open = Path.open
+
+        def open_with_full_cache(path, mode='r', *args, **kwargs):
+            if path.parent.name == 'previous' and path.suffix == '.sig' and mode in ('wb', 'xb'):
+                raise OSError('No space left on device')
+            return original_open(path, mode, *args, **kwargs)
+
+        pacman = Pacman()
+        with mock.patch.object(Path, 'open', open_with_full_cache):
+            with self.assertRaisesRegex(OSError, 'No space left on device'):
+                self.install(next_bundle, installed='0.42-1', pacman=pacman)
+        self.assertEqual(pacman.calls, [])
+        self.assertEqual(update.package_version(update.kept_package(self.state / 'current')), '0.42-1')
+        self.assertEqual(update.restore_previous(self.reports.append, self.keys.keyring,
+                                                 self.state, Pacman()), '0.41-1')
+
     def test_a_busy_package_database_is_not_touched(self):
         (self.root).mkdir(parents=True, exist_ok=True)
         lock = self.root / 'db.lck'
@@ -225,6 +256,17 @@ class InstallTests(unittest.TestCase):
             update.install(bundle(self.root / 'busy', self.keys), self.reports.append, self.keys.keyring, self.state,
                            pacman, NOW, lambda: '0.40-1', lambda p: [], lock)
         self.assertEqual(pacman.calls, [])
+
+    def test_install_and_restore_share_the_same_update_lock(self):
+        folder = bundle(self.root / 'one', self.keys)
+        pacman = Pacman()
+        with update.update_workspace(self.state):
+            with self.assertRaisesRegex(update.UpdateError, 'already in progress'):
+                self.install(folder, pacman=pacman)
+            with self.assertRaisesRegex(update.UpdateError, 'already in progress'):
+                update.restore_previous(self.reports.append, self.keys.keyring, self.state, pacman)
+        self.assertEqual(pacman.calls, [])
+        self.assertEqual(self.install(folder), '0.41-1')
 
     def test_the_kept_releases_can_be_seen_by_software_update(self):
         # Software Update runs as the person logged in: a root-only "previous" folder hid Restore
