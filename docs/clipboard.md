@@ -43,7 +43,7 @@ Platinum Dreams' own Qt applications had Meta shortcuts.
 
   For that one key the client is sent the modifiers it expects. On release, the real state,
   which Qt keeps from the physical keys, is restored. Terminals are recognized by app_id or
-  X11 class. Qt 6.12.0 only.
+  X11 class. Supported on the audited Qt 6.12.0 and 6.12.1 releases.
 - **Edit menu.** An application that exports no menus of its own (Firefox, for example) gets
   Edit ▸ Undo, Cut, Copy, Paste, Select All and Show Clipboard, each with its ⌘ key shown.
   Each command is delivered as that Command chord. The desktop's Edit menu has the same

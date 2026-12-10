@@ -70,8 +70,9 @@ struct QtOfferRequests
 };
 template struct Expose<QtOfferRequests, &QtWaylandServer::wl_data_offer::m_wl_data_offer_interface>;
 
-// Audited against qtwayland v6.12.0, wayland_wrapper/{qwldatadevice,
-// qwldatadevicemanager}.cpp. overrideSelection(empty) is a no-op, and a NULL
+// Audited against qtwayland v6.12.0 and v6.12.1, where the compositor source
+// is identical. See wayland_wrapper/{qwldatadevice,qwldatadevicemanager}.cpp.
+// overrideSelection(empty) is a no-op, and a NULL
 // application selection leaves the old retained bytes in Qt. Clear the actual
 // selection through its normal handler (which ignores its Resource argument),
 // and clear its retained data too. The constructor's exact-version guard also
@@ -578,8 +579,9 @@ struct Clipboard::State
 
 Clipboard::Clipboard(QWaylandCompositor *compositor, QObject *parent) : QObject(parent)
 {
-    // Private request table and retained-selection behavior audited for 6.12.0.
-    if (QLibraryInfo::version() != QVersionNumber(6, 12, 0))
+    // Both releases have the same request tables and retained-selection behavior.
+    const auto version = QLibraryInfo::version();
+    if (version != QVersionNumber(6, 12, 0) && version != QVersionNumber(6, 12, 1))
     {
         qWarning("Clipboard compatibility requires a Qt version audit; using Qt's own behavior.");
         return;

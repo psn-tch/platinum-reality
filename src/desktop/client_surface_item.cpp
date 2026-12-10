@@ -467,7 +467,7 @@ void ClientSurfaceItem::hoverEnterEvent(QHoverEvent *event)
 
 // Command chords (see command_keys.hpp). The client is told the modifiers it
 // expects for this one key only; the real state, maintained by Qt from the
-// physical keys, is restored when the key is released. Qt 6.12.0 audited.
+// physical keys, is restored when the key is released. Audited on Qt 6.12.0 and 6.12.1.
 bool ClientSurfaceItem::deliverChord(QWaylandSeat *seat, uint evdevKey,
                                      Qt::KeyboardModifiers modifiers, bool release)
 {
@@ -481,7 +481,10 @@ bool ClientSurfaceItem::deliverChord(QWaylandSeat *seat, uint evdevKey,
 bool ClientSurfaceItem::deliver(QWaylandSeat *seat, uint physicalKey, const CommandChord &chord,
                                 bool release)
 {
-    if (QLibraryInfo::version() != QVersionNumber(6, 12, 0) || !seat || !surface() ||
+    const auto version = QLibraryInfo::version();
+    if (version != QVersionNumber(6, 12, 0) && version != QVersionNumber(6, 12, 1))
+        return false;
+    if (!seat || !surface() ||
         !surface()->client() || !inputEventsEnabled())
         return false;
     auto *keyboard = seat->keyboard();

@@ -128,8 +128,10 @@ struct KeyboardBroadcast::State
 KeyboardBroadcast::KeyboardBroadcast(QWaylandCompositor *compositor, QObject *parent)
     : QObject(parent)
 {
-    // A future Qt version may broadcast itself. Do not risk duplicate key input.
-    if (QLibraryInfo::version() != QVersionNumber(6, 12, 0))
+    // Qt 6.12.0 and 6.12.1 both send key events to a single focused resource.
+    // Check later releases before enabling this to avoid duplicate delivery.
+    const auto version = QLibraryInfo::version();
+    if (version != QVersionNumber(6, 12, 0) && version != QVersionNumber(6, 12, 1))
     {
         qWarning("Multiple-keyboard resource compatibility requires a Qt version audit.");
         return;
