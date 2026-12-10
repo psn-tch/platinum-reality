@@ -1,4 +1,5 @@
 #include "input_settings.hpp"
+#include <QJSValue>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -68,8 +69,9 @@ QVariant accepted(const QString &key, const QVariant &value)
         return knownLayout(value) ? value : QVariant();
     if (range.type == QMetaType::QStringList)
     {
-        // From QML or JSON a list arrives as a QVariantList; each entry must be a known layout, once.
-        if (value.typeId() != QMetaType::QVariantList && value.typeId() != QMetaType::QStringList)
+        // Qt 6.12.1 can pass a QML array as QJSValue. Objects and scalar values are still invalid.
+        const bool jsArray = value.metaType() == QMetaType::fromType<QJSValue>() && value.value<QJSValue>().isArray();
+        if (value.typeId() != QMetaType::QVariantList && value.typeId() != QMetaType::QStringList && !jsArray)
             return {};
         const auto items = value.toList();
         QStringList layouts;
