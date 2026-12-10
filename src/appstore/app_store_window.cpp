@@ -225,10 +225,10 @@ AppStoreWindow::AppStoreWindow(PackageClient *client, QWidget *parent)
     m_showItems.append({"All Applications", CatalogModel::Applications, {}});
     for (const auto &category : catalogCategories())
         m_showItems.append({category, CatalogModel::Applications, category});
-    m_showItems.append({{}, CatalogModel::Applications, {}});
+    m_showItems.append(ShowItem{{}, CatalogModel::Applications, {}});
     m_showItems.append({"All Packages", CatalogModel::AllPackages, {}});
     m_showItems.append({"AUR Packages", CatalogModel::AurPackages, {}});
-    m_showItems.append({{}, CatalogModel::Applications, {}});
+    m_showItems.append(ShowItem{{}, CatalogModel::Applications, {}});
     m_showItems.append({"Installed Software", CatalogModel::Installed, {}});
     m_showItems.append({"Updates", CatalogModel::Updates, {}});
     for (const auto &item : m_showItems)
