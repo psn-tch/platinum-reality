@@ -143,7 +143,9 @@ class LiveRootPreflightChecks(unittest.TestCase):
                    ('shadow', lambda s: s.replace('daemon:!:', 'daemon:$6$known:')),
                    ('shadow', lambda s: s.replace('daemon:!:1::::::\n', '')),
                    ('group', lambda s: s.replace('liveuser:x:1000:', 'liveuser:x:12:')),
-                   ('gshadow', lambda s: s + 'malformed\n')]
+                   ('gshadow', lambda s: s + 'malformed\n'),
+                   # The 1.0 and 1.1 images: wheel in group but not in gshadow (shadow.service failed).
+                   ('gshadow', lambda s: s.replace('wheel:!:liveuser,root:root,liveuser\n', ''))]
         for name, change in changes:
             with self.subTest(database=name, change=change):
                 fixture = accounts(); fixture[name] = change(fixture[name])

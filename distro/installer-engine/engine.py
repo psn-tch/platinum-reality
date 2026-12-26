@@ -434,6 +434,9 @@ def live_account_records(records):
     for row in tables['group']:
         if not re.fullmatch(r'[0-9]+', row[2]):
             raise Refused('Invalid immutable group ID')
+    # A group without its gshadow entry fails shadow.service at every boot of the installed system.
+    if {row[0] for row in tables['group']} != {row[0] for row in tables['gshadow']}:
+        raise Refused('Immutable group and gshadow databases name different groups')
     output = {}
     for name, rows in tables.items():
         kept = []

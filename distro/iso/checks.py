@@ -41,6 +41,14 @@ class SourceChecks(unittest.TestCase):
                 with self.assertRaises(SystemExit) as result:builder.main()
                 self.assertEqual(result.exception.code,2);guest.assert_not_called();space.assert_not_called()
 
+    def test_live_groups_all_have_gshadow_entries(self):
+        # Without its own gshadow, wheel (from our group file) never got an entry: the installed
+        # system's shadow.service failed at every boot.
+        etc = Path(__file__).resolve().parent/'profile/airootfs/etc'
+        names = lambda name: {line.split(':')[0] for line in (etc/name).read_text().splitlines() if line}
+        self.assertEqual(names('group'), names('gshadow'))
+        self.assertIn('["/etc/gshadow"]="0:0:400"', (etc.parent.parent/'profiledef.sh').read_text())
+
     def test_live_entries_keep_the_boot_medium_mounted(self):
         # archiso's copytoram=auto copies off any non-optical medium (a USB stick) and
         # unmounts /run/archiso/bootmnt, which the Installer reads (Lily's potato, 2026-11-10).

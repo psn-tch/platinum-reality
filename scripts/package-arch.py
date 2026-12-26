@@ -39,6 +39,7 @@ with archive.open("xb") as output:
 digest = hashlib.sha256(archive.read_bytes()).hexdigest()
 template = (project / "packaging/arch/PKGBUILD.in").read_text()
 (destination / "PKGBUILD").write_text(template.replace("@SOURCE_SHA256@", digest).replace("@VERSION@", version))
+(destination / "platinum-reality.install").write_bytes((project / "packaging/arch/platinum-reality.install").read_bytes())
 (destination / "source-manifest.json").write_text(json.dumps({
     "archive_sha256": digest, "inputs_sha256": record,
     "scope": "Source snapshot: no personal assets, build outputs or profiles."

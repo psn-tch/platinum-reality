@@ -1,0 +1,14 @@
+# Run by pacman as root when Platinum Dreams is installed or updated: repairs left by older installers.
+
+post_upgrade() {
+    # ISOs up to 1.1 had wheel in /etc/group but not in /etc/gshadow, so shadow.service ("Verify
+    # integrity of password and group files") failed at every boot. grpconv adds the missing entry
+    # from /etc/group and keeps every existing one.
+    if grep -q '^wheel:' /etc/group && [ -f /etc/gshadow ] && ! grep -q '^wheel:' /etc/gshadow; then
+        grpconv
+    fi
+}
+
+post_install() {
+    post_upgrade
+}

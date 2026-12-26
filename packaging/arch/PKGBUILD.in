@@ -9,6 +9,8 @@ arch=('x86_64')
 replaces=('platinum-dreams')
 conflicts=('platinum-dreams')
 url='https://github.com/psn-tch/platinum-reality'
+# Repairs left by older installers (packaging/arch/platinum-reality.install).
+install=platinum-reality.install
 # The project's own code is MIT. The build links Qt Wayland Compositor (GPL-3.0-only), so the
 # package as a whole is distributed under GPL-3.0 terms. The title-bar drawings are MIT
 # (PlatinumWayland); the bundled X11 bridge is MPL-2.0 (xwayland-satellite).

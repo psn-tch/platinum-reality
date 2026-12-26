@@ -23,6 +23,7 @@ file_permissions=(
   ["/home/liveuser/.profile"]="1000:1000:644"
   ["/etc/sudoers.d/10-platinum-live"]="0:0:440"
   ["/etc/shadow"]="0:0:400"
+  ["/etc/gshadow"]="0:0:400"
   ["/root"]="0:0:750"
   ["/root/.automated_script.sh"]="0:0:755"
   ["/root/.gnupg"]="0:0:700"
