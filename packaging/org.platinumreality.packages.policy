@@ -2,13 +2,15 @@
 <!DOCTYPE policyconfig PUBLIC "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN"
  "http://www.freedesktop.org/standards/PolicyKit/1/policyconfig.dtd">
 <!-- The App Store installs, removes and updates software through this one helper only
-     (docs/app-store.md). The password is remembered for a few minutes, so installing yay
-     (its tools, then yay itself) asks once. -->
+     (docs/app-store.md), one action per command (pkexec matches the first argument).
+     Packages from Arch's signed repositories: the password is remembered for a few minutes.
+     A package file (one the App Store built from the AUR, such as yay) can contain anything,
+     so it asks every time: a remembered password would let any program install one as root. -->
 <policyconfig>
   <vendor>Platinum Dreams</vendor>
   <vendor_url>https://github.com/psn-tch/platinum-reality</vendor_url>
   <action id="org.platinumreality.packages.manage">
-    <description>Install or remove software</description>
+    <description>Install software</description>
     <message>The App Store needs an administrator's password to change the software on this computer.</message>
     <defaults>
       <allow_any>no</allow_any>
@@ -16,5 +18,39 @@
       <allow_active>auth_admin_keep</allow_active>
     </defaults>
     <annotate key="org.freedesktop.policykit.exec.path">/usr/lib/platinum-reality/platinum-packages-admin</annotate>
+    <annotate key="org.freedesktop.policykit.exec.argv1">install</annotate>
+  </action>
+  <action id="org.platinumreality.packages.remove">
+    <description>Remove software</description>
+    <message>The App Store needs an administrator's password to change the software on this computer.</message>
+    <defaults>
+      <allow_any>no</allow_any>
+      <allow_inactive>no</allow_inactive>
+      <allow_active>auth_admin_keep</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/lib/platinum-reality/platinum-packages-admin</annotate>
+    <annotate key="org.freedesktop.policykit.exec.argv1">remove</annotate>
+  </action>
+  <action id="org.platinumreality.packages.update">
+    <description>Update all software</description>
+    <message>The App Store needs an administrator's password to change the software on this computer.</message>
+    <defaults>
+      <allow_any>no</allow_any>
+      <allow_inactive>no</allow_inactive>
+      <allow_active>auth_admin_keep</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/lib/platinum-reality/platinum-packages-admin</annotate>
+    <annotate key="org.freedesktop.policykit.exec.argv1">update-all</annotate>
+  </action>
+  <action id="org.platinumreality.packages.install-file">
+    <description>Install a package file</description>
+    <message>The App Store needs an administrator's password to install a package it built.</message>
+    <defaults>
+      <allow_any>no</allow_any>
+      <allow_inactive>no</allow_inactive>
+      <allow_active>auth_admin</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/lib/platinum-reality/platinum-packages-admin</annotate>
+    <annotate key="org.freedesktop.policykit.exec.argv1">install-file</annotate>
   </action>
 </policyconfig>
