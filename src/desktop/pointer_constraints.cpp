@@ -420,8 +420,11 @@ PointerConstraints::PointerConstraints(QWaylandCompositor *compositor, HostPoint
     m_state->owner = this;
     m_state->compositor = compositor;
     m_state->host = host;
-    // wl_region contents come from Qt's private QtWayland::Region, audited for 6.12.0.
-    if (!compositor || !host || !host->available() || QLibraryInfo::version() != QVersionNumber(6, 12, 0))
+    // wl_region contents come from Qt's private QtWayland::Region, audited for 6.12.0; qtwayland
+    // 6.12.1 changed no source files (checked 2026-12-26).
+    const auto version = QLibraryInfo::version();
+    if (!compositor || !host || !host->available() ||
+        (version != QVersionNumber(6, 12, 0) && version != QVersionNumber(6, 12, 1)))
         return;
     auto *display = compositor->display();
     m_state->relativeGlobal = wl_global_create(display, &zwp_relative_pointer_manager_v1_interface, 1,

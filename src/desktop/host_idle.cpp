@@ -85,8 +85,10 @@ HostIdle::HostIdle(QWindow *window, QObject *parent) : QObject(parent), m_state(
 {
     m_state->owner = this;
     m_state->window = window;
-    // The host surface comes from Qt's private QWaylandWindow interface, audited for 6.12.0.
-    if (QLibraryInfo::version() != QVersionNumber(6, 12, 0))
+    // The host surface comes from Qt's private QWaylandWindow interface, audited for 6.12.0; 6.12.1's
+    // qplatformwindow_p.h interface and Wayland window plugin are identical (checked 2026-12-26).
+    const auto version = QLibraryInfo::version();
+    if (version != QVersionNumber(6, 12, 0) && version != QVersionNumber(6, 12, 1))
         return;
     auto *wayland = qGuiApp->nativeInterface<QNativeInterface::QWaylandApplication>();
     if (!wayland || !wayland->display() || !wayland->seat())
