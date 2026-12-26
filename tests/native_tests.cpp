@@ -4330,7 +4330,7 @@ class NativeTests : public QObject
             QFile entry(scene.files.path()+"/applications/"+QString(name).toLower()+".desktop");
             QVERIFY(entry.open(QIODevice::WriteOnly));
             entry.write("[Desktop Entry]\nType=Application\nName="+QByteArray(name)+"\nExec=/usr/bin/env QT_QPA_PLATFORM=xcb "+
-                (QCoreApplication::applicationDirPath()+"/native-probe "+name).toUtf8()+"\n");
+                ("\""+QCoreApplication::applicationDirPath()+"/native-probe\" "+name).toUtf8()+"\n");
         }
         auto *catalog=qobject_cast<ApplicationCatalog *>(manager.applicationCatalog());
         QVERIFY(catalog);
@@ -4414,7 +4414,7 @@ class NativeTests : public QObject
         QFile entry(scene.files.path()+"/applications/x11m.desktop");
         QVERIFY(entry.open(QIODevice::WriteOnly));
         entry.write("[Desktop Entry]\nType=Application\nName=X11M\nExec=/usr/bin/env QT_QPA_PLATFORM=xcb "+
-            (QCoreApplication::applicationDirPath()+"/native-probe X11M").toUtf8()+"\n");
+            ("\""+QCoreApplication::applicationDirPath()+"/native-probe\" X11M").toUtf8()+"\n");
         entry.close();
         auto *catalog=qobject_cast<ApplicationCatalog *>(manager.applicationCatalog());
         QVERIFY(catalog);
@@ -4504,7 +4504,7 @@ class NativeTests : public QObject
         QFile entry(scene.files.path()+"/applications/x11r.desktop");
         QVERIFY(entry.open(QIODevice::WriteOnly));
         entry.write("[Desktop Entry]\nType=Application\nName=X11R\nExec=/usr/bin/env QT_QPA_PLATFORM=xcb "+
-            (QCoreApplication::applicationDirPath()+"/native-probe X11R").toUtf8()+"\n");
+            ("\""+QCoreApplication::applicationDirPath()+"/native-probe\" X11R").toUtf8()+"\n");
         entry.close();
         auto *catalog=qobject_cast<ApplicationCatalog *>(manager.applicationCatalog());
         QVERIFY(catalog);
@@ -4603,7 +4603,7 @@ class NativeTests : public QObject
         QFile entry(scene.files.path()+"/applications/x11-probe.desktop");
         QVERIFY(entry.open(QIODevice::WriteOnly));
         entry.write("[Desktop Entry]\nType=Application\nName=X11 Probe\nExec=/usr/bin/env QT_QPA_PLATFORM=xcb " +
-            (QCoreApplication::applicationDirPath()+"/native-probe X11").toUtf8()+"\n");
+            ("\""+QCoreApplication::applicationDirPath()+"/native-probe\" X11").toUtf8()+"\n");
         entry.close();
         auto *catalog=qobject_cast<ApplicationCatalog *>(manager.applicationCatalog());
         QVERIFY(catalog);
@@ -6293,7 +6293,7 @@ class NativeTests : public QObject
         QFile entry(scene.files.path()+"/applications/org.frankenstein.NativeProbeReopen.desktop");
         QVERIFY(entry.open(QIODevice::WriteOnly));
         entry.write("[Desktop Entry]\nType=Application\nName=Reopen Probe\nExec="+
-                    (QCoreApplication::applicationDirPath()+"/native-probe Reopen").toUtf8()+"\n");
+                    ("\""+QCoreApplication::applicationDirPath()+"/native-probe\" Reopen").toUtf8()+"\n");
         entry.close();
         auto *catalog=qobject_cast<ApplicationCatalog *>(manager.applicationCatalog());
         QVERIFY(catalog);
