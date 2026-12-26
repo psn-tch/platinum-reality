@@ -1,4 +1,5 @@
 #include "system_profile.hpp"
+#include "computer_info.hpp"
 
 #include <QDir>
 #include <QFile>
@@ -95,7 +96,8 @@ QVariantMap SystemProfile::profile() const
     QString platinum;
     for (const auto &entry : QDir(m_root + "/var/lib/pacman/local").entryList({"platinum-reality-[0-9]*"}, QDir::Dirs))
         platinum = entry.mid(QString("platinum-reality-").size());
-    result.insert("software", QVariantMap{{"system", system}, {"kernel", read("/proc/sys/kernel/osrelease")},
+    result.insert("software", QVariantMap{{"system", system},
+                                          {"kernel", kernelReleaseForDisplay(read("/proc/sys/kernel/osrelease"))},
                                           {"platinum", platinum.isEmpty() ? QString("this development build") : platinum},
                                           {"toolkit", QString("Qt ") + qVersion()}});
     // Hardware.

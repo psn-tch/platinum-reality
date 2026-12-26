@@ -1,8 +1,7 @@
 Platinum Dreams — Important Information
 
-Platinum Dreams is a desktop for Arch Linux that looks and works like Mac OS 9's
-Platinum appearance: a menu bar, the Control Strip, windows with title bars you can
-collapse, and a Finder.
+Platinum Dreams is an Arch-based operating system with a desktop inspired by
+Mac OS 9. It includes a menu bar, the Control Strip, collapsible windows, and Finder.
 
 Before you install
 
@@ -14,10 +13,9 @@ Before you install
 
 What you get
 
-• Arch Linux with the Platinum Dreams desktop, chosen automatically when you log in.
-• Konsole and the usual Arch tools, kept as small as Arch's own. There is no web
-  browser until you add one: the App Store installs Firefox once you are online.
-  KDE Plasma is not installed.
+• The Platinum Dreams desktop starts automatically when you log in.
+• Konsole, Firefox, and the pacman package manager. Use the App Store to add software
+  once you are online.
 • Apple's own icons, sounds and fonts are not included. Platinum Dreams draws its own.
   If you own a Mac OS 9 installation, the Appearance control panel can import its
   pictures and sounds for your own use.

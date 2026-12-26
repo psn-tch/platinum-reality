@@ -1,6 +1,7 @@
 #include "computer_info.hpp"
 #include <QFile>
 #include <QLocale>
+#include <QRegularExpression>
 #include <QSet>
 #include <QSysInfo>
 #include <algorithm>
@@ -44,6 +45,12 @@ QVariant number(std::optional<qint64> value)
 }
 }
 
+QString kernelReleaseForDisplay(QString release)
+{
+    static const QRegularExpression archBuildSuffix(R"(-arch[0-9]+(?:-[0-9]+)?$)");
+    return release.remove(archBuildSuffix);
+}
+
 QVariantMap computerInformation(const QList<ComputerApplication> &applications, const QString &procRoot)
 {
     const auto memory = read(procRoot+"/meminfo");
@@ -79,7 +86,7 @@ QVariantMap computerInformation(const QList<ComputerApplication> &applications, 
             ? double(item.value("rssBytes").toLongLong())/double(largest) : 0.0);
         row = item;
     }
-    return {{"system",QSysInfo::prettyProductName()},{"version",QSysInfo::kernelVersion()},
+    return {{"system",QSysInfo::prettyProductName()},{"version",kernelReleaseForDisplay(QSysInfo::kernelVersion())},
             {"ramBytes",number(ram)},{"ram",label(ram)},
             {"swapBytes",number(swap)},{"swap",swap && *swap == 0 ? QString("Off") : label(swap)},
             {"swapUsed",label(usedSwap)},{"available",label(available)},

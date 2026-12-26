@@ -2,7 +2,7 @@
 # shellcheck disable=SC2034
 
 iso_name="platinum-reality"
-iso_label="ARCH_$(date --date="@${SOURCE_DATE_EPOCH:-$(date +%s)}" +%Y%m)"
+iso_label="PLATINUM_DREAMS_$(date --date="@${SOURCE_DATE_EPOCH:-$(date +%s)}" +%Y%m)"
 iso_publisher="Platinum Dreams experimental project"
 iso_application="Platinum Dreams Live Desktop (VM prototype)"
 iso_version="$(date --date="@${SOURCE_DATE_EPOCH:-$(date +%s)}" +%Y.%m.%d)"

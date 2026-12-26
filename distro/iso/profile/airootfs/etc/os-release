@@ -1,0 +1,8 @@
+NAME="Platinum Dreams"
+PRETTY_NAME="Platinum Dreams"
+ID=platinum-dreams
+ID_LIKE=arch
+BUILD_ID=rolling
+HOME_URL="https://platinumreality.uk/"
+BUG_REPORT_URL="https://github.com/psn-tch/platinum-reality/issues"
+LOGO=platinum-reality

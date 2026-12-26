@@ -36,7 +36,7 @@ int main(int argc, char **argv)
     EngineClient client(parser.value(engine));
     InstallerWindow window(&client,
                            readText(folder + "/ReadMe.txt",
-                                    "Platinum Dreams is a Mac OS 9-style desktop for Arch Linux.\n\n"
+                                    "Platinum Dreams is an Arch-based operating system with a Mac OS 9-style desktop.\n\n"
                                     "The installer erases the whole disk you choose. Back up anything you need first."),
                            readText(folder + "/LICENSE", "MIT License"));
     QObject::connect(&window, &InstallerWindow::restartRequested, &app,

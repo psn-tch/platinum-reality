@@ -12,6 +12,8 @@ struct ComputerApplication
     bool system = false;
 };
 
+QString kernelReleaseForDisplay(QString release);
+
 // Read-only, bounded /proc snapshot. An injectable proc root supports fixtures.
 // Missing/malformed measurements stay unavailable; no process tree is guessed.
 QVariantMap computerInformation(const QList<ComputerApplication> &applications,

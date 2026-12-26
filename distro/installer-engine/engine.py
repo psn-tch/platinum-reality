@@ -30,13 +30,15 @@ BOOT_MOUNT = Path('/run/archiso/bootmnt')
 REPO = Path('/opt/platinum-reality/repo')
 BOOT_ASSETS = Path('/usr/lib/platinum-reality/installer-boot')
 BOOT_THEME = Path('/usr/share/plymouth/themes/platinum-reality')
+LIVE_ETC = Path('/etc')
+PLYMOUTH_QUIT_DROP_IN = 'systemd/system/plymouth-quit.service.d/10-platinum-splash.conf'
 IMAGE_RECORD = Path('/opt/platinum-reality/image.json')
 BOOT_ASSET_FILES = {'scripts/boot-splash.py', 'packaging/plymouth/platinum-reality.plymouth',
                     'packaging/plymouth/platinum-reality.script.in'}
 MIN_DISK_BYTES = 16 * 1024**3
 STEPS = [('validate', 'Check the installation'), ('partition', 'Partition the destination'),
          ('format', 'Create filesystems'), ('mount', 'Mount the destination'),
-         ('packages', 'Install Arch Linux and Platinum Dreams'), ('configure', 'Configure the system'),
+         ('packages', 'Install Platinum Dreams'), ('configure', 'Configure the system'),
          ('bootloader', 'Prepare startup'), ('finish', 'Finish and unmount')]
 TARGET_PACKAGES = ['base', 'linux', 'linux-firmware', 'amd-ucode', 'intel-ucode', 'mesa',
     'platinum-reality', 'sudo', 'mkinitcpio', 'systemd-ukify', 'cryptsetup', 'plymouth', 'sddm', 'xorg-server',
@@ -881,6 +883,13 @@ def configure_target(root, config, credentials, root_uuid, esp_uuid, luks_uuid, 
         if not item.is_file() or item.is_symlink() or not item.resolve().is_relative_to(root.resolve()):
             raise Refused('Installed Platinum SDDM theme is absent or invalid')
     write_target(root, 'etc/sddm.conf.d/10-platinum-reality.conf', '[Theme]\nCurrent=platinum-reality\n')
+    # The Arch base may have supplied a link to /usr/lib/os-release.
+    # Replace the link without modifying the upstream package's metadata.
+    release = (LIVE_ETC/'os-release').read_text()
+    if (root/'etc/os-release').is_symlink():
+        (root/'etc/os-release').unlink()
+    write_target(root, 'etc/os-release', release)
+    write_target(root, 'etc/'+PLYMOUTH_QUIT_DROP_IN, (LIVE_ETC/PLYMOUTH_QUIT_DROP_IN).read_text())
     write_target(root, 'etc/hostname', config['hostname']+'\n')
     write_target(root, 'etc/hosts', '127.0.0.1 localhost\n::1 localhost\n127.0.1.1 '+config['hostname']+'\n')
     target_zone = root/'usr/share/zoneinfo'/config['timezone']
@@ -1012,7 +1021,7 @@ def perform_install(config, expected, credentials, progress, *, source=None):
             progress.update('bootloader', .85, 'Building the installed UKI and systemd-boot')
             tool(['arch-chroot', root, 'mkinitcpio', '-P'])
             tool(['arch-chroot', root, 'bootctl', '--esp-path=/boot', '--no-variables', 'install'])
-            write_target(root, 'boot/loader/loader.conf', 'default arch-linux.efi\ntimeout 3\nconsole-mode auto\n')
+            write_target(root, 'boot/loader/loader.conf', 'default arch-linux.efi\ntimeout 0\nconsole-mode keep\n')
             if not (root/'boot/EFI/Linux/arch-linux.efi').is_file() or not (root/'boot/EFI/BOOT/BOOTX64.EFI').is_file():
                 raise Refused('Installed UKI or fallback bootloader is absent')
             progress.update('finish', .95, 'Flushing and unmounting the destination')

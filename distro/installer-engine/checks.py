@@ -37,6 +37,7 @@ def config():
 
 
 original_validation = engine.validate_boot_assets
+LIVE_ETC_FIXTURE = Path(__file__).resolve().parents[1]/'iso/profile/airootfs/etc'
 
 
 class ContractChecks(unittest.TestCase):
@@ -548,6 +549,7 @@ class ContractChecks(unittest.TestCase):
                 (root/name).parent.mkdir(parents=True, exist_ok=True)
                 (root/name).write_text('theme fixture, never executed')
             with patch.object(engine, 'tool'), patch.object(engine.os, 'chown'), \
+                    patch.object(engine, 'LIVE_ETC', LIVE_ETC_FIXTURE), \
                     patch.object(engine, 'install_boot_theme'), \
                     patch.object(engine, 'locale_definitions', return_value={'en_US.UTF-8': 'UTF-8'}):
                 engine.configure_target(root, config(), {'password': 'Literal-validation-only', 'passphrase': 'x'*12},
@@ -571,10 +573,23 @@ class ContractChecks(unittest.TestCase):
                 (root/name).parent.mkdir(parents=True, exist_ok=True)
                 (root/name).write_text('theme fixture, never executed')
             credentials = {'password': 'Literal-validation-only', 'passphrase': 'Unused-in-this-pure-config-test'}
+            upstream_release = root/'usr/lib/os-release'
+            upstream_release.write_text('ID=arch\n')
+            target_release = root/'etc/os-release'
+            target_release.symlink_to('../usr/lib/os-release')
+            live_release = LIVE_ETC_FIXTURE/'os-release'
             with patch.object(engine, 'tool') as command, patch.object(engine.os, 'chown'), \
                     patch.object(engine, 'install_boot_theme'), \
+                    patch.object(engine, 'LIVE_ETC', LIVE_ETC_FIXTURE), \
                     patch.object(engine, 'locale_definitions', return_value={'en_US.UTF-8': 'UTF-8'}):
                 engine.configure_target(root, config(), credentials, 'ROOT-UUID', 'ESP-UUID', 'LUKS-UUID')
+            self.assertFalse(target_release.is_symlink())
+            self.assertEqual(upstream_release.read_text(), 'ID=arch\n')
+            self.assertEqual(target_release.read_text(), live_release.read_text())
+            self.assertIn('PRETTY_NAME="Platinum Dreams"\n', target_release.read_text())
+            self.assertIn('ID_LIKE=arch\n', target_release.read_text())
+            quit_drop_in = (root/'etc'/engine.PLYMOUTH_QUIT_DROP_IN).read_text()
+            self.assertIn('ExecStart=-/usr/bin/plymouth quit --retain-splash\n', quit_drop_in)
             for call in command.call_args_list:
                 self.assertNotIn(credentials['password'], str(call.args))
                 self.assertNotIn(credentials['passphrase'], str(call.args))
@@ -601,6 +616,7 @@ class ContractChecks(unittest.TestCase):
             # owned by the unprivileged test runner, including its 0440 file.
             (root/'etc/sudoers.d/20-platinum-wheel').chmod(0o640)
             with patch.object(engine, 'tool'), patch.object(engine.os, 'chown'), \
+                    patch.object(engine, 'LIVE_ETC', LIVE_ETC_FIXTURE), \
                     patch.object(engine, 'install_boot_theme'), \
                     patch.object(engine, 'locale_definitions', return_value={'en_US': 'ISO-8859-1'}):
                 engine.configure_target(root, config() | {'locale': 'en_US'}, credentials,
