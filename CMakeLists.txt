@@ -349,6 +349,12 @@ install(FILES packaging/org.platinumreality.update.policy DESTINATION "${CMAKE_I
 # Opens the kept-release folders to Software Update; pacman's systemd-tmpfiles hook applies it on install.
 install(FILES packaging/platinum-update.tmpfiles DESTINATION lib/tmpfiles.d RENAME platinum-update.conf)
 install(FILES packaging/release-keys.gpg DESTINATION "${CMAKE_INSTALL_DATADIR}/platinum-reality")
+# Wi-Fi comes from iwd, which networkd never sees: keep the clock syncing and boot from waiting 2 minutes.
+install(FILES packaging/platinum-wired-online.conf
+    DESTINATION lib/systemd/network/20-platinum-reality-wired.network.d RENAME platinum-reality.conf)
+install(PROGRAMS scripts/platinum-wait-online DESTINATION "${PLATINUM_LIBDIR}")
+install(FILES packaging/platinum-wait-online.conf
+    DESTINATION lib/systemd/system/systemd-networkd-wait-online.service.d RENAME platinum-reality.conf)
 # Fingerprints control panel (docs/fingerprints.md): the root helper that turns fingerprint login
 # on or off through pkexec, and its polkit action.
 install(FILES scripts/platinum_fingerprint.py DESTINATION "${PLATINUM_LIBDIR}")

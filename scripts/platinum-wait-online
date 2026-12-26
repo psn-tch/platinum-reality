@@ -1,0 +1,8 @@
+#!/bin/sh
+# systemd-networkd-wait-online only counts links networkd manages, and iwd configures Wi-Fi itself,
+# so it timed out for 2 minutes at every boot on Wi-Fi. Name every real network device and accept any.
+set -- --any --operational-state=routable --timeout=30
+for dev in /sys/class/net/*; do
+    [ -e "$dev/device" ] && set -- "$@" --interface="${dev##*/}"
+done
+exec /usr/lib/systemd/systemd-networkd-wait-online "$@"
