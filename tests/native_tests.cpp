@@ -1764,13 +1764,14 @@ class NativeTests : public QObject
             }
         });
         // RandR as any X11 program sees it.
+        QVERIFY2(QFile::exists("/usr/bin/xrandr"),"Needs xrandr (xorg-xrandr) to read the X11 monitors");
         const auto monitors=[&]{
             QProcess xrandr;
             xrandr.setProcessEnvironment(scene.childEnvironment());
             xrandr.start("/usr/bin/xrandr",{"--listmonitors"});
             return xrandr.waitForFinished(3000)?QString::fromUtf8(xrandr.readAllStandardOutput()):QString();
         };
-        QTRY_VERIFY_WITH_TIMEOUT(monitors().startsWith("Monitors: 2"),8000);
+        QTRY_VERIFY2_WITH_TIMEOUT(monitors().startsWith("Monitors: 2"),qPrintable(monitors()),8000);
         // "+0+0" and "+1120+0": the two monitors side by side, as the desktop arranges them. Just
         // after start-up the bridge briefly lists them as 0x0 at the origin. The physical size
         // is "-1" millimetres (unknown); X11 programs then assume the default DPI.
@@ -1914,13 +1915,14 @@ class NativeTests : public QObject
         scene.manager->setDisplayLayout(*withMain("HEADLESS-2"));
         QTRY_VERIFY_WITH_TIMEOUT(scene.x11.ready(),12000);
         auto &manager=*scene.manager;
+        QVERIFY2(QFile::exists("/usr/bin/xrandr"),"Needs xrandr (xorg-xrandr) to read the X11 monitors");
         const auto monitors=[&]{
             QProcess xrandr;
             xrandr.setProcessEnvironment(scene.childEnvironment());
             xrandr.start("/usr/bin/xrandr",{"--listmonitors"});
             return xrandr.waitForFinished(3000)?QString::fromUtf8(xrandr.readAllStandardOutput()):QString();
         };
-        QTRY_VERIFY_WITH_TIMEOUT(monitors().startsWith("Monitors: 2"),8000);
+        QTRY_VERIFY2_WITH_TIMEOUT(monitors().startsWith("Monitors: 2"),qPrintable(monitors()),8000);
         QProcess probe;
         auto environment=scene.childEnvironment();
         environment.insert("QT_QPA_PLATFORM","xcb");
