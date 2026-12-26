@@ -95,6 +95,10 @@ class InstallerTests final : public QObject
             QVERIFY(problemWith("installer-user-name", reserved).contains("belongs to the system"));
         find<QLineEdit>(window, "installer-verify")->setText("");
         QVERIFY(problemWith("installer-password", "seven77").contains("at least 8"));
+        // Characters as the install engine counts them: four emoji are four, not eight UTF-16 units.
+        const auto emoji = QString::fromUcs4(U"\U0001F600");
+        QCOMPARE(emoji.repeated(4).size(), 8);
+        QVERIFY(problemWith("installer-password", emoji.repeated(4)).contains("at least 8"));
         QVERIFY(problemWith("installer-password", QString(1025, 'p')).contains("up to 1024"));
         QVERIFY(problemWith("installer-password", "two\nlines").contains("one line"));
         find<QLineEdit>(window, "installer-verify")->setText("platinum");

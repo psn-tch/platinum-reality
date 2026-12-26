@@ -63,20 +63,6 @@ class LiveRootPreflightChecks(unittest.TestCase):
             return descriptions
         return running, image, contents, read, calls
 
-    def test_source_modes_are_explicit_and_unknown_policies_never_fall_back(self):
-        with tempfile.TemporaryDirectory() as directory:
-            policy = Path(directory)/'image.json'
-            self.assertEqual(engine.installation_source_kind(policy), 'offline-repository')
-            for obj, kind in (({'version': 1}, 'offline-repository'),
-                              ({'version': 2, 'installation_source': 'live-squashfs-v1'}, 'live-squashfs')):
-                policy.write_text(json.dumps(obj)); self.assertEqual(engine.installation_source_kind(policy), kind)
-            for text in ('not json', '{"version":true}', '{"version":1,"version":2}',
-                         '{"version":2,"installation_source":"online"}',
-                         '{"version":1,"installation_source":"live-squashfs-v1"}'):
-                policy.write_text(text)
-                with self.assertRaises(engine.Refused):
-                    engine.installation_source_kind(policy)
-
     def test_authenticated_descriptor_covers_metadata_and_closes_after_use(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory); running, image, contents, read, calls = self.source_fixture(root)
@@ -294,12 +280,10 @@ class LiveRootPreflightChecks(unittest.TestCase):
                 patch.object(engine, 'select_disk', return_value={}), patch.object(engine.Path, 'is_dir', return_value=True), \
                 patch.object(engine, 'read_secrets', return_value=credentials), \
                 patch.object(engine, 'validate_locale_and_keymap'), \
-                patch.object(engine, 'installation_source_kind', return_value='live-squashfs'), \
                 patch.object(engine, 'authenticated_live_root', side_effect=source), \
-                patch.object(engine, 'perform_install', side_effect=apply), patch.object(engine, 'validate_repo') as repo:
+                patch.object(engine, 'perform_install', side_effect=apply):
             with self.assertRaisesRegex(engine.Refused, 'extraction interruption'):
                 engine.install({'disk': '/dev/vda', 'encrypt': False}, '/dev/vda', Mock())
-            repo.assert_not_called()
         self.assertEqual(events, ['authenticate', 'write', 'close'])
         self.assertEqual(credentials, {})
 
@@ -364,6 +348,9 @@ class LiveRootPreflightChecks(unittest.TestCase):
                 call = [str(x) for x in args]; events.append(call)
                 if args[0] == 'lsblk': return b'/dev/vda1 1\n/dev/vda2 2\n'
                 if args[0] == 'blkid': return b'FIXTURE-UUID\n'
+                if call[2:4] == ['pacman', '-Qi']:
+                    return b'Name            : archinstall\nRequired By     : None\n\n' \
+                           b'Name            : cloud-init\nRequired By     : None\n'
             def configure(root, *args, portable=False):
                 events.append(['configure'])
                 for name in ('boot/EFI/Linux/arch-linux.efi', 'boot/EFI/BOOT/BOOTX64.EFI'):

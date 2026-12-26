@@ -12,6 +12,11 @@ installer encrypts the disk when Encrypt Disk is checked on its Select Destinati
 - one bullet per character typed, up to 28;
 - "Wrong password. Please try again." whenever the password is asked for again after one was typed.
 
+The installer sets this startup password to the account's password, but the two are separate from then
+on: changing the login password doesn't change the startup one. To change the startup password, in
+Terminal: `sudo cryptsetup luksChangeKey '/dev/disk/by-partlabel/Hard\x20Disk'` (it asks for the old
+one first). The Installer says so on its account page and in its last summary.
+
 The text is drawn at render time in an original pixel font that has only the letters these two
 messages need. That means it can be turned with the picture for a display mounted sideways. Plymouth
 can draw text, but not turned. The dialog appears in the theme script's password callbacks

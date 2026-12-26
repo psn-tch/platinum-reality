@@ -133,32 +133,6 @@ class ContractChecks(unittest.TestCase):
             with self.assertRaisesRegex(engine.Refused, 'Ambiguous'):
                 engine.choices(**paths)
 
-    def test_offline_package_must_have_the_theme_before_installation(self):
-        with tempfile.TemporaryDirectory() as folder:
-            root = Path(folder)
-            package = root/'platinum-reality-0.1.0-1-x86_64.pkg.tar.zst'
-            package.write_bytes(b'synthetic package, parsed only by the mocked tool')
-            (root/'provenance.json').write_text(json.dumps({'packages': [{
-                'file': package.name, 'size_bytes': package.stat().st_size,
-                'sha256': hashlib.sha256(package.read_bytes()).hexdigest()}]}))
-            for missing in (None, 'Main.qml'):
-                payload = '\n'.join('./'+name for name in engine.SDDM_THEME_FILES
-                                    if missing is None or not name.endswith('/'+missing)).encode()
-                def tool(args, **kwargs):
-                    if args[0:2] == ['bsdtar', '-xOf']:
-                        return b'pkgname = platinum-reality\n'
-                    if args[0:2] == ['bsdtar', '-tf']:
-                        return payload
-                    self.fail('Unexpected command in read-only package validation')
-                with patch.object(engine, 'tool', side_effect=tool), \
-                        patch.object(engine, 'TARGET_PACKAGES', ['platinum-reality']), \
-                        patch.object(engine, 'validate_boot_assets'):
-                    if missing:
-                        with self.assertRaisesRegex(engine.Refused, 'nothing erased'):
-                            engine.validate_repo(root)
-                    else:
-                        engine.validate_repo(root)
-
     def boot_fixture(self, root):
         assets = root/'assets'; theme = root/'theme'; theme.mkdir()
         source = Path(__file__).resolve().parents[2]
@@ -445,17 +419,17 @@ class ContractChecks(unittest.TestCase):
         disks=engine.inventory_from({'blockdevices':[node('/dev/sr0','11:0','rom',rm=True,ro=True),
             node('/dev/nvme0n1','259:0',tran='nvme'),node('/dev/sda','8:0',tran='sata'),
             node('/dev/sdb','8:16',tran='usb',rm=False,model='USB SSD')]},media())
-        marked={d['path']:d for d in engine.installable_disks(disks,'physical')}
+        marked={d['path']:d for d in engine.installable_disks(disks)}
         self.assertEqual({p for p,d in marked.items() if d['installable']},{'/dev/nvme0n1','/dev/sda','/dev/sdb'})
         self.assertEqual(marked['/dev/sr0']['unavailable'],'the installation disk')
         self.assertTrue({'installable','unavailable'} <= set(engine.public_disks(disks)[0]))
         for path in ('/dev/nvme0n1','/dev/sda','/dev/sdb'):
-            self.assertEqual(engine.select_disk(config()|{'disk':path},disks,'physical')['path'],path)
+            self.assertEqual(engine.select_disk(config()|{'disk':path},disks)['path'],path)
         with self.assertRaisesRegex(engine.Refused,'live boot medium'):
-            engine.select_disk(config()|{'disk':'/dev/sr0'},disks,'physical')
+            engine.select_disk(config()|{'disk':'/dev/sr0'},disks)
         # In an owned VM every whole disk except the live media stays installable.
         vm={d['path']:d for d in engine.installable_disks(engine.inventory_from({'blockdevices':[
-            node('/dev/sr0','11:0','rom',rm=True,ro=True),node('/dev/vda','254:0')]},media()),'vm')}
+            node('/dev/sr0','11:0','rom',rm=True,ro=True),node('/dev/vda','254:0')]},media()))}
         self.assertTrue(vm['/dev/vda']['installable'])
 
     def test_qemu_without_actual_live_boot_mount_refuses_before_disk_tools(self):
@@ -520,15 +494,15 @@ class ContractChecks(unittest.TestCase):
                 calls.append([str(x) for x in args])
                 if args[0] == 'lsblk': return b'/dev/vda1 1\n/dev/vda2 2\n'
                 if args[0] == 'blkid': return b'OWNED-TEST-UUID\n'
-                if args[0] == 'pacstrap': raise engine.Refused('Synthetic package failure')
                 if args[0] == 'umount' and str(args[1]).endswith('/boot'):
                     raise engine.Refused('Synthetic busy mount')
             with patch.object(engine, 'tool', side_effect=tool), \
+                    patch.object(engine, 'copy_live_root', side_effect=engine.Refused('Synthetic package failure')), \
                     patch.object(engine, 'checked_device'), \
                     patch.object(engine.tempfile, 'mkdtemp', return_value=str(work)), \
                     patch.object(engine.shutil, 'rmtree') as deletion:
                 with self.assertRaisesRegex(engine.Refused, 'fully unmounted'):
-                    engine.perform_install(config() | {'encrypt': False}, {}, {}, Mock())
+                    engine.perform_install(config() | {'encrypt': False}, {}, {}, Mock(), source={})
                 deletion.assert_not_called()
             self.assertTrue(work.exists())
             self.assertEqual([c for c in calls if c[0] == 'umount'],
@@ -623,6 +597,27 @@ class ContractChecks(unittest.TestCase):
                                         'ROOT-UUID', 'ESP-UUID', 'LUKS-UUID')
             self.assertEqual((root/'etc/locale.gen').read_text(), 'en_US ISO-8859-1\n')
 
+    def test_only_live_packages_nothing_else_needs_are_removed(self):
+        info = (b"Name            : modemmanager\nRequired By     : networkmanager\n\n"
+                b"Name            : hyperv\nRequired By     : None\n\n"
+                b"Name            : open-vm-tools\nRequired By     : None\n\n"
+                b"Name            : qemu-guest-agent\nRequired By     : livecd-sounds\n"
+                b"                  hyperv\n\n"
+                b"Name            : livecd-sounds\nRequired By     : None\n")
+        with patch.object(engine, 'tool', return_value=info) as tool:
+            kept = engine.removable_live_packages(Path('/target'), {'modemmanager', 'hyperv', 'open-vm-tools',
+                                                                     'qemu-guest-agent', 'livecd-sounds', 'linux'})
+        self.assertEqual(kept, ['hyperv', 'livecd-sounds', 'open-vm-tools', 'qemu-guest-agent'])
+        self.assertEqual(tool.call_args[0][0][:4], ['arch-chroot', Path('/target'), 'pacman', '-Qi'])
+        self.assertNotIn('linux', tool.call_args[0][0])
+        with patch.object(engine, 'tool') as tool:
+            self.assertEqual(engine.removable_live_packages(Path('/target'), {'linux'}), [])
+            tool.assert_not_called()
+
+    def test_live_only_units_include_the_virtual_machine_and_modem_services(self):
+        for unit in ('ModemManager.service', 'vboxservice.service', 'vmtoolsd.service', 'hv_kvp_daemon.service'):
+            self.assertIn(unit, engine.LIVE_UNITS)
+
     def test_only_destination_keyring_agent_is_stopped_before_unmount(self):
         with tempfile.TemporaryDirectory() as parent:
             work = Path(parent)/'owned-work'; work.mkdir()
@@ -631,13 +626,14 @@ class ContractChecks(unittest.TestCase):
                 calls.append([str(x) for x in args])
                 if args[0] == 'lsblk': return b'/dev/vda1 1\n/dev/vda2 2\n'
                 if args[0] == 'blkid': return b'OWNED-TEST-UUID\n'
-                if args[0] == 'pacstrap':
-                    (work/'target/etc/pacman.d/gnupg').mkdir(parents=True)
-                    raise engine.Refused('Synthetic package interruption')
+            def copy(root, source):
+                (work/'target/etc/pacman.d/gnupg').mkdir(parents=True)
+                raise engine.Refused('Synthetic package interruption')
             with patch.object(engine, 'tool', side_effect=tool), patch.object(engine, 'checked_device'), \
+                    patch.object(engine, 'copy_live_root', side_effect=copy), \
                     patch.object(engine.tempfile, 'mkdtemp', return_value=str(work)):
                 with self.assertRaisesRegex(engine.Refused, 'package interruption'):
-                    engine.perform_install(config() | {'encrypt': False}, {}, {}, Mock())
+                    engine.perform_install(config() | {'encrypt': False}, {}, {}, Mock(), source={})
             expected = ['gpgconf', '--homedir', str(work/'target/etc/pacman.d/gnupg'), '--kill', 'gpg-agent']
             self.assertIn(expected, calls)
             self.assertLess(calls.index(expected), next(i for i, call in enumerate(calls) if call[0] == 'umount'))

@@ -424,7 +424,8 @@ const char *const help[] = {
     "Read this information before you install. Save keeps a copy of it.",
     "Read the license. When you click Continue, you are asked whether you agree to it.",
     "Your name, short name and password are for the account you log in with. The password also unlocks "
-    "an encrypted disk each time the computer starts up.",
+    "an encrypted disk each time the computer starts up. They are two separate passwords from then on: "
+    "changing your login password later doesn't change the startup one.",
     "Click Start to erase the destination disk and install Platinum Dreams. You are asked once more before "
     "anything is erased.",
     "Platinum Dreams is being installed. This takes a few minutes; don't turn off the computer.",
@@ -897,9 +898,10 @@ QString InstallerWindow::accountProblem() const
         return "The short name uses lowercase letters, numbers, - and _ (up to 31), and starts with a letter.";
     if (QStringList{"root", "liveuser", "sddm", "nobody"}.contains(shortName))
         return "That short name belongs to the system. Choose another.";
-    if (password.size() < 8)
+    const auto characters = password.toUcs4().size(); // As the engine counts them (code points).
+    if (characters < 8)
         return "The password needs at least 8 characters.";
-    if (password.size() > 1024 || password.contains(lineBreak))
+    if (characters > 1024 || password.contains(lineBreak))
         return "The password can be up to 1024 characters, on one line.";
     if (password != m_verify->text())
         return "The two passwords are not the same.";
@@ -1074,7 +1076,8 @@ void InstallerWindow::goTo(Page page)
                                   "” will be created, and the computer will be called “" + m_computerName->text() +
                                   "”." +
                                   (m_encrypt->isChecked() ? " The disk will be encrypted: your password unlocks it "
-                                                            "each time the computer starts up."
+                                                            "each time the computer starts up. Changing your "
+                                                            "login password later doesn't change this one."
                                                           : QString()));
         m_progressHeading->setText("Click Start to install Platinum Dreams on “" + disk + ".”");
     }

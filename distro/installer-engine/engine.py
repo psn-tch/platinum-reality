@@ -27,12 +27,10 @@ import signal
 from contextlib import contextmanager
 
 BOOT_MOUNT = Path('/run/archiso/bootmnt')
-REPO = Path('/opt/platinum-reality/repo')
 BOOT_ASSETS = Path('/usr/lib/platinum-reality/installer-boot')
 BOOT_THEME = Path('/usr/share/plymouth/themes/platinum-reality')
 LIVE_ETC = Path('/etc')
 PLYMOUTH_QUIT_DROP_IN = 'systemd/system/plymouth-quit.service.d/10-platinum-splash.conf'
-IMAGE_RECORD = Path('/opt/platinum-reality/image.json')
 BOOT_ASSET_FILES = {'scripts/boot-splash.py', 'packaging/plymouth/platinum-reality.plymouth',
                     'packaging/plymouth/platinum-reality.script.in'}
 MIN_DISK_BYTES = 16 * 1024**3
@@ -77,8 +75,13 @@ LIVE_ONLY_FILES = (
 LIVE_UNITS = frozenset(('platinum-live-ready.service', 'pacman-init.service',
     'etc-pacman.d-gnupg.mount', 'choose-mirror.service', 'livecd-alsa-unmuter.service',
     'livecd-talk.service', 'sshd.service', 'cloud-init.target', 'cloud-init.service',
-    'cloud-init-local.service', 'cloud-init-network.service', 'cloud-config.service', 'cloud-final.service'))
-LIVE_ONLY_PACKAGES = frozenset(('archinstall', 'mkinitcpio-archiso', 'cloud-init'))
+    'cloud-init-local.service', 'cloud-init-network.service', 'cloud-config.service', 'cloud-final.service',
+    # Arch's live tools for virtual machines and mobile modems: a desktop install has no use for them.
+    'ModemManager.service', 'dbus-org.freedesktop.ModemManager1.service', 'hv_fcopy_daemon.service',
+    'hv_kvp_daemon.service', 'hv_vss_daemon.service', 'vboxservice.service', 'vmtoolsd.service',
+    'vmware-vmblock-fuse.service'))
+LIVE_ONLY_PACKAGES = frozenset(('archinstall', 'mkinitcpio-archiso', 'cloud-init', 'hyperv', 'open-vm-tools',
+    'qemu-guest-agent', 'virtualbox-guest-utils-nox', 'modemmanager', 'livecd-sounds'))
 
 
 class Refused(ValueError):
@@ -162,7 +165,7 @@ def require_live_vm():
     return 'vm' if virtual.returncode == 0 else 'physical'
 
 
-def installable_disks(disks, host):
+def installable_disks(disks):
     """Mark each disk installable or not, with the reason shown in the Installer."""
     for disk in disks:
         reason = ''
@@ -243,7 +246,7 @@ def public_disks(disks):
     return [{key: value for key, value in disk.items() if not key.startswith('_')} for disk in disks]
 
 
-def select_disk(config, disks, host='vm'):
+def select_disk(config, disks):
     found = [disk for disk in disks if disk['path'] == config['disk']]
     if len(found) != 1:
         raise Refused('Destination is not one whole device returned by disks')
@@ -257,12 +260,11 @@ def select_disk(config, disks, host='vm'):
     return disk
 
 
-def plan(config, disks, host='vm'):
-    disk = select_disk(config, disks, host)
+def plan(config, disks):
+    disk = select_disk(config, disks)
     partitions = [{key: partition[key] for key in ('path', 'fstype', 'label', 'size_bytes')}
                   for partition in disk['partitions']]
-    # Shown in the Installer's Erase Disk question. Since the live-copy source, nothing here is an
-    # "offline repository" any more; Secure Boot is still unsupported.
+    # Shown in the Installer's Erase Disk question. Secure Boot is still unsupported.
     warnings = ['This erases the ENTIRE destination disk.',
                 'Secure Boot is not supported: turn it off in the computer\'s firmware settings first.']
     if partitions:
@@ -341,7 +343,7 @@ def reread_partition_table(disk, attempts=10, delay=0.5):
 def validate_boot_assets(assets=BOOT_ASSETS, theme=BOOT_THEME, erased=False):
     # Consistency checks for the immutable image's exact native-pin helper and
     # original rendering, not a signature trust boundary for a hostile live root.
-    # Checked before erasure (validate_repo) and again after it (install_boot_theme):
+    # Checked before erasure (authenticated_live_root) and again after it (install_boot_theme):
     # the message must say which, so a refusal never claims an erased disk is intact.
     outcome = 'the destination was already erased' if erased else 'nothing erased'
     hashes = json.loads((assets/'sha256.json').read_text())
@@ -371,43 +373,6 @@ def validate_boot_assets(assets=BOOT_ASSETS, theme=BOOT_THEME, erased=False):
     except (SystemExit, ValueError, KeyError, OSError) as error:
         raise Refused('Incomplete or invalid live boot rendering; '+outcome) from error
     return helper
-
-
-def validate_repo(repo=REPO):
-    record = json.loads((repo/'provenance.json').read_text())
-    names = set()
-    theme_packages = 0
-    files = record.get('packages')
-    if not isinstance(files, list) or not files:
-        raise Refused('Offline package inventory is absent')
-    for item in files:
-        name = item['file']
-        if not re.fullmatch(r'[A-Za-z0-9@+_.:-]+\.pkg\.tar\.zst', name):
-            raise Refused('Invalid offline package filename')
-        path = repo/name
-        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC)
-        with os.fdopen(fd, 'rb') as source:
-            info = os.fstat(source.fileno())
-            if (not stat.S_ISREG(info.st_mode) or info.st_size != item['size_bytes'] or
-                    hashlib.file_digest(source, 'sha256').hexdigest() != item['sha256']):
-                raise Refused('Offline package checksum mismatch')
-        metadata = tool(['bsdtar', '-xOf', path, '.PKGINFO'], capture=True).decode()
-        package_names = {line.removeprefix('pkgname = ') for line in metadata.splitlines()
-                         if line.startswith('pkgname = ')}
-        names.update(package_names)
-        if 'platinum-reality' in package_names:
-            payload = {line.removeprefix('./') for line in
-                       tool(['bsdtar', '-tf', path], capture=True).decode().splitlines()}
-            if not SDDM_THEME_FILES.issubset(payload):
-                raise Refused('Offline desktop package lacks the Platinum SDDM theme; nothing erased')
-            theme_packages += 1
-    if not set(TARGET_PACKAGES).issubset(names):
-        raise Refused('Offline repository lacks required installation packages')
-    if 'networkmanager' in names:
-        raise Refused('NetworkManager is outside the installation contract')
-    if theme_packages != 1:
-        raise Refused('Expected exactly one offline Platinum desktop package')
-    validate_boot_assets()
 
 
 def live_root_checksum(raw):
@@ -527,18 +492,6 @@ def image_policy(raw):
     if type(policy) is not dict or type(policy.get('version')) is not int:
         raise Refused('Missing immutable image policy version')
     return policy
-
-
-def installation_source_kind(path=None):
-    try:
-        policy = image_policy(bounded_regular(path or IMAGE_RECORD, 16384))
-    except FileNotFoundError:
-        return 'offline-repository'  # Retains the original fixture/legacy API.
-    if policy['version'] == 1 and 'installation_source' not in policy:
-        return 'offline-repository'
-    if policy['version'] == 2 and policy.get('installation_source') == 'live-squashfs-v1':
-        return 'live-squashfs'
-    raise Refused('Unsupported installation-source policy; no fallback')
 
 
 def live_root_inventory(listing):
@@ -863,15 +816,14 @@ def prepare_welcome(root, username):
 
 
 def install_boot_theme(root):
-    helper = validate_boot_assets(erased=True)
+    validate_boot_assets(erased=True)
     # --no-rebuild prevents all live pacman/theme/mkinitcpio calls. This helper
     # writes only under the new target; its rendering came from the pinned image.
     tool(['python3', '-I', BOOT_ASSETS/'scripts/boot-splash.py', 'install', '--root', root,
           '--from', BOOT_THEME, '--no-rebuild'])
-    # Complete the frozen helper's omitted last rendered asset (bullet-8.png).
-    theme = root/'usr/share/plymouth/themes/platinum-reality'
-    for name in helper.RENDERED:
-        shutil.copyfile(BOOT_THEME/name, theme/name)
+    # The helper installs the pictures; its manifest stays too, so the installed theme is a complete
+    # rendering that checked_rendering accepts, as the live one is.
+    shutil.copyfile(BOOT_THEME/'manifest.json', root/'usr/share/plymouth/themes/platinum-reality/manifest.json')
     tool(['arch-chroot', root, 'plymouth-set-default-theme', 'platinum-reality'])
 
 
@@ -960,7 +912,33 @@ def configure_target(root, config, credentials, root_uuid, esp_uuid, luks_uuid, 
     install_boot_theme(root)
 
 
-def perform_install(config, expected, credentials, progress, *, source=None):
+def required_by(info):
+    """{package: the packages that require it} from pacman -Qi output (lists may wrap)."""
+    users, name, field = {}, None, None
+    for line in info.splitlines():
+        if line[:1].isspace() and field == 'Required By':
+            users[name] += line.split()
+            continue
+        key, _, value = line.partition(':')
+        field = key.strip()
+        if field == 'Name':
+            name = value.strip()
+        elif field == 'Required By' and name:
+            users[name] = value.split()
+    return {package: [user for user in found if user != 'None'] for package, found in users.items()}
+
+
+def removable_live_packages(root, installed):
+    """The live-only packages present that nothing else on the new system needs. One that is needed
+    (something added to the image later) stays: removing it would fail the whole installation."""
+    candidates = sorted(installed & LIVE_ONLY_PACKAGES)
+    if not candidates:
+        return []
+    users = required_by(tool(['arch-chroot', root, 'pacman', '-Qi', *candidates], capture=True).decode())
+    return [name for name in candidates if set(users.get(name, ())) <= set(candidates)]
+
+
+def perform_install(config, expected, credentials, progress, *, source):
     # Temporary paths contain NO password/passphrase. All mounts/mappers are
     # invocation-owned and cleaned in reverse order, including on exceptions.
     mapper = None
@@ -968,92 +946,79 @@ def perform_install(config, expected, credentials, progress, *, source=None):
     # Do not use TemporaryDirectory: its automatic rmtree could traverse a
     # still-mounted installed filesystem when unmounting fails.
     workspace = tempfile.mkdtemp(prefix='platinum-install-', dir='/run')
+    work = Path(workspace); root = work/'target'; root.mkdir()
     try:
-        work = Path(workspace); root = work/'target'; root.mkdir()
-        try:
-            checked_device(config, expected)
-            progress.update('partition', .1, 'Erasing the confirmed VM destination')
-            tool(['sgdisk', '--zap-all', config['disk']])
-            tool(['sgdisk', '--new=1:0:+1G', '--typecode=1:ef00', '--change-name=1:EFI System',
-                  '--new=2:0:0', '--typecode=2:'+('8309' if config['encrypt'] else '8300'),
-                  '--change-name=2:Hard Disk', config['disk']])
-            reread_partition_table(config['disk']); tool(['udevadm', 'settle'])
-            rows = tool(['lsblk', '--noheadings', '--raw', '--paths', '--output', 'PATH,PARTN', config['disk']], capture=True).decode().splitlines()
-            parts = {int(values[1]): values[0] for row in rows if len(values := row.split()) == 2 and values[1].isdigit()}
-            if set(parts) != {1, 2}:
-                raise Refused('New partition devices did not appear')
-            progress.update('format', .2, 'Creating the ESP and root filesystem')
-            tool(['mkfs.fat', '-F', '32', '-n', 'PLATINUMEFI', parts[1]])
-            root_device, luks_uuid = parts[2], None
-            if config['encrypt']:
-                tool(['cryptsetup', 'luksFormat', '--type', 'luks2', '--batch-mode', '--key-file', '-', parts[2]],
-                     input=credentials['passphrase'].encode())
-                candidate = 'pr-install-'+secrets.token_hex(8)
-                tool(['cryptsetup', 'open', '--key-file', '-', parts[2], candidate], input=credentials['passphrase'].encode())
-                mapper = candidate
-                root_device = '/dev/mapper/'+mapper
-                luks_uuid = tool(['cryptsetup', 'luksUUID', parts[2]], capture=True).decode().strip()
-            tool(['mkfs.ext4', '-F', '-L', 'Hard Disk', root_device])
-            root_uuid = tool(['blkid', '-s', 'UUID', '-o', 'value', root_device], capture=True).decode().strip()
-            esp_uuid = tool(['blkid', '-s', 'UUID', '-o', 'value', parts[1]], capture=True).decode().strip()
-            progress.update('mount', .3, 'Mounting the new destination')
-            tool(['mount', root_device, root]); mounted_root = True
-            (root/'boot').mkdir(); tool(['mount', parts[1], root/'boot']); mounted_esp = True
-            if source is None:
-                pacman = work/'pacman.conf'
-                pacman.write_text('[options]\nArchitecture=auto\nSigLevel=Required DatabaseOptional\n\n'
-                                  '[platinum-reality]\nSigLevel=Optional TrustAll\nServer=file://'+str(REPO)+'\n')
-                progress.update('packages', .4, 'Installing exclusively from the offline repository')
-                tool(['pacstrap', '-K', '-C', pacman, root, *TARGET_PACKAGES])
-            else:
-                progress.update('packages', .4, 'Installing from the checked immutable live image')
-                copy_live_root(root, source)
-            progress.update('configure', .7, 'Creating the account and system settings')
-            configure_target(root, config, credentials, root_uuid, esp_uuid, luks_uuid,
-                             portable=expected.get('transport') == 'usb')
-            if source is not None:
-                remove = sorted(source['packages'] & LIVE_ONLY_PACKAGES)
-                if remove:
-                    # Run hooks only after the target's kernel/configuration is
-                    # ready; never ask a package script to stop live PID 1 units.
-                    tool(['arch-chroot', root, 'env', 'SYSTEMD_OFFLINE=1', 'pacman',
-                          '-Rns', '--noconfirm', *remove])
-            progress.update('bootloader', .85, 'Building the installed UKI and systemd-boot')
-            tool(['arch-chroot', root, 'mkinitcpio', '-P'])
-            tool(['arch-chroot', root, 'bootctl', '--esp-path=/boot', '--no-variables', 'install'])
-            write_target(root, 'boot/loader/loader.conf', 'default arch-linux.efi\ntimeout 0\nconsole-mode keep\n')
-            if not (root/'boot/EFI/Linux/arch-linux.efi').is_file() or not (root/'boot/EFI/BOOT/BOOTX64.EFI').is_file():
-                raise Refused('Installed UKI or fallback bootloader is absent')
-            progress.update('finish', .95, 'Flushing and unmounting the destination')
-            tool(['sync'])
-        finally:
-            # Do not silently report success if cleanup fails; do not recursively
-            # remove a temporary directory while its target is still mounted.
-            cleanup_errors = []
-            keyring = root/'etc/pacman.d/gnupg'
-            if keyring.is_dir():
+        checked_device(config, expected)
+        progress.update('partition', .1, 'Erasing the confirmed destination')
+        tool(['sgdisk', '--zap-all', config['disk']])
+        tool(['sgdisk', '--new=1:0:+1G', '--typecode=1:ef00', '--change-name=1:EFI System',
+              '--new=2:0:0', '--typecode=2:'+('8309' if config['encrypt'] else '8300'),
+              '--change-name=2:Hard Disk', config['disk']])
+        reread_partition_table(config['disk']); tool(['udevadm', 'settle'])
+        rows = tool(['lsblk', '--noheadings', '--raw', '--paths', '--output', 'PATH,PARTN', config['disk']], capture=True).decode().splitlines()
+        parts = {int(values[1]): values[0] for row in rows if len(values := row.split()) == 2 and values[1].isdigit()}
+        if set(parts) != {1, 2}:
+            raise Refused('New partition devices did not appear')
+        progress.update('format', .2, 'Creating the ESP and root filesystem')
+        tool(['mkfs.fat', '-F', '32', '-n', 'PLATINUMEFI', parts[1]])
+        root_device, luks_uuid = parts[2], None
+        if config['encrypt']:
+            tool(['cryptsetup', 'luksFormat', '--type', 'luks2', '--batch-mode', '--key-file', '-', parts[2]],
+                 input=credentials['passphrase'].encode())
+            candidate = 'pr-install-'+secrets.token_hex(8)
+            tool(['cryptsetup', 'open', '--key-file', '-', parts[2], candidate], input=credentials['passphrase'].encode())
+            mapper = candidate
+            root_device = '/dev/mapper/'+mapper
+            luks_uuid = tool(['cryptsetup', 'luksUUID', parts[2]], capture=True).decode().strip()
+        tool(['mkfs.ext4', '-F', '-L', 'Hard Disk', root_device])
+        root_uuid = tool(['blkid', '-s', 'UUID', '-o', 'value', root_device], capture=True).decode().strip()
+        esp_uuid = tool(['blkid', '-s', 'UUID', '-o', 'value', parts[1]], capture=True).decode().strip()
+        progress.update('mount', .3, 'Mounting the new destination')
+        tool(['mount', root_device, root]); mounted_root = True
+        (root/'boot').mkdir(); tool(['mount', parts[1], root/'boot']); mounted_esp = True
+        progress.update('packages', .4, 'Installing from the checked immutable live image')
+        copy_live_root(root, source)
+        progress.update('configure', .7, 'Creating the account and system settings')
+        configure_target(root, config, credentials, root_uuid, esp_uuid, luks_uuid,
+                         portable=expected.get('transport') == 'usb')
+        remove = removable_live_packages(root, source['packages'])
+        if remove:
+            # Run hooks only after the target's kernel/configuration is
+            # ready; never ask a package script to stop live PID 1 units.
+            tool(['arch-chroot', root, 'env', 'SYSTEMD_OFFLINE=1', 'pacman',
+                  '-Rns', '--noconfirm', *remove])
+        progress.update('bootloader', .85, 'Building the installed UKI and systemd-boot')
+        tool(['arch-chroot', root, 'mkinitcpio', '-P'])
+        tool(['arch-chroot', root, 'bootctl', '--esp-path=/boot', '--no-variables', 'install'])
+        write_target(root, 'boot/loader/loader.conf', 'default arch-linux.efi\ntimeout 0\nconsole-mode keep\n')
+        if not (root/'boot/EFI/Linux/arch-linux.efi').is_file() or not (root/'boot/EFI/BOOT/BOOTX64.EFI').is_file():
+            raise Refused('Installed UKI or fallback bootloader is absent')
+        progress.update('finish', .95, 'Flushing and unmounting the destination')
+        tool(['sync'])
+    finally:
+        # Do not silently report success if cleanup fails; do not recursively
+        # remove a temporary directory while its target is still mounted.
+        cleanup_errors = []
+        keyring = root/'etc/pacman.d/gnupg'
+        if keyring.is_dir():
+            try:
+                # pacstrap -K can leave this invocation's gpg-agent holding
+                # its destination keyring open. Never kill live/user agents.
+                tool(['gpgconf', '--homedir', keyring, '--kill', 'gpg-agent'])
+            except (Refused, OSError) as error:
+                cleanup_errors.append(error)
+        for enabled, command in [(mounted_esp, ['umount', root/'boot']),
+                                 (mounted_root, ['umount', root]),
+                                 (bool(mapper), ['cryptsetup', 'close', mapper])]:
+            if enabled:
                 try:
-                    # pacstrap -K can leave this invocation's gpg-agent holding
-                    # its destination keyring open. Never kill live/user agents.
-                    tool(['gpgconf', '--homedir', keyring, '--kill', 'gpg-agent'])
+                    tool(command)
                 except (Refused, OSError) as error:
                     cleanup_errors.append(error)
-            for enabled, command in [(mounted_esp, ['umount', root/'boot']),
-                                     (mounted_root, ['umount', root]),
-                                     (bool(mapper), ['cryptsetup', 'close', mapper])]:
-                if enabled:
-                    try:
-                        tool(command)
-                    except (Refused, OSError) as error:
-                        cleanup_errors.append(error)
-            if cleanup_errors:
-                print('Destination cleanup failed; workspace retained at '+workspace, file=sys.stderr)
-                raise Refused('Destination could not be fully unmounted; do not restart automatically')
-            shutil.rmtree(work)
-    except BaseException:
-        # Any interrupted operation retains evidence. The nested cleanup above
-        # owns mount disposal; never attempt another recursive deletion here.
-        raise
+        if cleanup_errors:
+            print('Destination cleanup failed; workspace retained at '+workspace, file=sys.stderr)
+            raise Refused('Destination could not be fully unmounted; do not restart automatically')
+        shutil.rmtree(work)
     progress.update('finish', 1., 'Installation completed; restart only when you choose')
     progress.send({'result': 'ok'})
 
@@ -1061,23 +1026,17 @@ def perform_install(config, expected, credentials, progress, *, source=None):
 def install(config, confirm, progress):
     if confirm != config['disk']:
         raise Refused('--confirm-erase must exactly match the config disk; nothing changed')
-    host = require_live_vm()
-    expected = select_disk(config, inventory(), host)
+    require_live_vm()
+    expected = select_disk(config, inventory())
     if not Path('/sys/firmware/efi').is_dir():
-        raise Refused('The VM must boot the live media under UEFI')
+        raise Refused('The live media must be started in UEFI mode; nothing changed')
     resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
     credentials = read_secrets(sys.stdin.buffer, config['encrypt'])
     try:
         validate_locale_and_keymap(config)
-        kind = installation_source_kind()
-        if kind == 'offline-repository':
-            progress.update('validate', 0., 'Checking offline package integrity before erasing anything')
-            validate_repo()
-            perform_install(config, expected, credentials, progress)
-        else:
-            progress.update('validate', 0., 'Checking the immutable live image before erasing anything')
-            with authenticated_live_root() as source:
-                perform_install(config, expected, credentials, progress, source=source)
+        progress.update('validate', 0., 'Checking the immutable live image before erasing anything')
+        with authenticated_live_root() as source:
+            perform_install(config, expected, credentials, progress, source=source)
     finally:
         credentials.clear()  # Lifetime reduction, not a claim of Python memory zeroization.
 
@@ -1101,16 +1060,16 @@ def main(argv=None):
             signal.signal(signal.SIGINT, interrupted)
             progress = Progress(args.progress_fd)
         if args.action == 'disks':
-            host = require_live_vm()  # Before inventory(): its findmnt fails outright without the boot mount.
-            print(json.dumps(public_disks(installable_disks(inventory(), host))))
+            require_live_vm()  # Before inventory(): its findmnt fails outright without the boot mount.
+            print(json.dumps(public_disks(installable_disks(inventory()))))
         elif args.action == 'choices':
             require_live_vm()
             print(json.dumps(choices()))
         else:
             config = validate_config(read_config(args.config))
             if args.action == 'plan':
-                host = require_live_vm()
-                print(json.dumps(plan(config, inventory(), host)))
+                require_live_vm()
+                print(json.dumps(plan(config, inventory())))
             else:
                 install(config, args.confirm_erase, progress)
         return 0
