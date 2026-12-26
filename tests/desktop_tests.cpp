@@ -5372,7 +5372,8 @@ class DesktopTests : public QObject
         QVERIFY(keyCaps);
         QCOMPARE(input->layout(), QString("us"));
         QCOMPARE(keyCaps->property("layout").toString(), QString("us"));
-        auto *keyboardMenu = view.rootObject()->findChild<QQuickItem *>("keyboard-menu");
+        // In the menu bar (one per display since the per-monitor bars), so not a QObject child.
+        auto *keyboardMenu = item("keyboard-menu");
         QVERIFY(keyboardMenu && !keyboardMenu->isVisible());
         auto *layoutList = item("keyboard-layouts");
         QVERIFY(layoutList);

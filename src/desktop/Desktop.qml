@@ -1413,7 +1413,16 @@ Rectangle {
         function onOpenWithRequested(document) {desktop.browseApplications(document)}
         function onControlPanelRequested(action) {desktop.dispatchShellCommand(action,0)}
         function onFocusDesktop() {
-            let w=desktop.multipleMenuBars ? desktop.shellForOutput(manager.focusedOutput(),desktop.contextFor(manager.focusedOutput())) : desktop.frontShellWindow
+            let w=desktop.frontShellWindow
+            if(desktop.multipleMenuBars) {
+                const output=manager.focusedOutput()
+                // A screen with no selection recorded (its record went with a display change)
+                // keeps the keys in its front Platinum window, not the desktop behind it:
+                // after the Monitors Keep dialog, Escape and typing went nowhere (2026-12-26).
+                if(!w || desktop.shellSelections[output]!==undefined ||
+                        manager.screenAt(Qt.rect(w.x,w.y,w.width,w.height))!==output)
+                    w=desktop.shellForOutput(output,desktop.contextFor(output))
+            }
             if(w && w.visible && w.front)w.forceActiveFocus();else desktop.forceActiveFocus()
         }
         function onContextChanged() {
