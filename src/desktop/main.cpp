@@ -177,8 +177,11 @@ int main(int argc, char **argv)
                 topologyReady=true;
                 if(!preview && !parser.isSet("no-finder"))
                     QTimer::singleShot(150,&manager,[&]{manager.launchFinder();});
-                if(!preview)
+                if(!preview) {
                     QTimer::singleShot(600,&manager,[&]{manager.reopenAfterRestart();});
+                    // Every login with the supervisor comes this way: its startup items too.
+                    QTimer::singleShot(1500,&manager,[&]{manager.startStartupItems(); manager.noticeQtVersion();});
+                }
             }
             qInfo()<<"Display topology applied"<<snapshot.generation<<snapshot.layout.primary()<<snapshot.layout.hostBounds();
         };
@@ -206,7 +209,7 @@ int main(int argc, char **argv)
         QTimer::singleShot(600, &manager, [&] { manager.reopenAfterRestart(); });
     // Extensions Manager's startup items, once the desktop is up (once per login).
     if (!topology && !preview)
-        QTimer::singleShot(1500, &manager, [&] { manager.startStartupItems(); });
+        QTimer::singleShot(1500, &manager, [&] { manager.startStartupItems(); manager.noticeQtVersion(); });
     if (!preview)
         manager.initializeWallet();
     if (!preview && qEnvironmentVariable("FRANKENSTEIN_ISOLATED") == "1")
