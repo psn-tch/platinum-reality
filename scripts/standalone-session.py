@@ -51,6 +51,8 @@ SWAY_EVENT_WINDOW = 0x80000003
 KDE_SESSION_EXIT = 10
 # The desktop asks for a new desktop in the same session (Restart Desktop after an update).
 RESTART_DESKTOP_EXIT = 75
+# The desktop closed itself for Game Mode (scripts/game_mode.py, which says the same).
+GAME_MODE_EXIT = 76
 MAX_IPC = 1024 * 1024
 
 
@@ -1133,7 +1135,7 @@ def run(options):
         environment["WLR_BACKENDS"] = "wayland"
     else:
         environment.pop("WAYLAND_DISPLAY", None)
-    backend = desktop = locker = idle = events = server = None
+    backend = desktop = locker = idle = events = server = game = None
     stopping = False
     result = 1
 
@@ -1169,6 +1171,9 @@ def run(options):
             # This supervisor starts a new desktop when one exits with RESTART_DESKTOP_EXIT; an older
             # one would end the session instead, so the desktop offers Restart Desktop only with this.
             child_environment["PLATINUM_DESKTOP_RESTART"] = str(RESTART_DESKTOP_EXIT)
+            # Game Mode is offered only when this supervisor can run it.
+            if Path(__file__).with_name("game_mode.py").is_file() and shutil.which("gamescope"):
+                child_environment["PLATINUM_GAME_MODE"] = str(GAME_MODE_EXIT)
             child_environment.pop("PLATINUM_WALLET_LOGIN", None)
             # --nested-check must never activate the user's wallet, even though it tests
             # login-only Bluetooth behavior. Only a physical session grants this allowance.
@@ -1896,6 +1901,152 @@ def run(options):
                 except (OSError, ValueError) as error:
                     note(f"lock: arranging the lock on every display failed: {error}")
 
+            # Game Mode (docs/game-mode.md): the desktop closed its applications as Restart Desktop
+            # does and exited with GAME_MODE_EXIT. Gamescope runs the game alone on Sway, which
+            # keeps the screens, input, the lock and sleep; a new desktop reopens the applications.
+            exit_game_key = "Mod4+Mod1+Escape"  # Command-Option-Escape, as Force Quit in Mac OS 9
+
+            def sway_command(command):
+                try:
+                    reply = ipc(backend_ipc, 0, command)
+                    return bool(reply) and all(r.get("success") for r in reply)
+                except (OSError, ValueError) as error:
+                    note(f"game: Sway refused {command!r}: {error}")
+                    return False
+
+            def load_game_mode():
+                # Beside this file in the release; loaded only when a game is started.
+                sys.path.insert(0, str(Path(__file__).resolve().parent))
+                try:
+                    import game_mode
+                finally:
+                    sys.path.pop(0)
+                return game_mode
+
+            def start_game():
+                """Run the requested game; returns its process, or None (the desktop comes back)."""
+                nonlocal game
+                game_mode = load_game_mode()
+                started = {"started": time.time(), "profile": ""}
+                try:
+                    request = game_mode.take_request(display_profile)
+                    profile = game_mode.read_profile(display_profile, request["profile"])
+                    started["profile"] = profile["name"]
+                    gamescope = shutil.which("gamescope")
+                    if not gamescope:
+                        raise game_mode.GameModeError("Gamescope is not installed (App Store: gamescope).")
+                    game_environment = game_mode.game_environment(child_environment, {})
+                    # The person's own runtime: Gamescope's socket, Steam's user bus, audio.
+                    game_environment["XDG_RUNTIME_DIR"] = str(runtime_parent)
+                    if (runtime_parent / "bus").is_socket():
+                        game_environment.setdefault("DBUS_SESSION_BUS_ADDRESS", "unix:path=" + str(runtime_parent / "bus"))
+                    command, extra = game_mode.build(profile, game_environment, game_mode.gamescope_options(gamescope),
+                                                     gamescope)
+                    game_environment.update(extra)
+                except (game_mode.GameModeError, OSError) as error:
+                    note(f"game: not started: {error}")
+                    game_mode.write_last(display_profile, {**started, "error": str(error)})
+                    return None
+                before = request.get("memAvailable")
+                now = game_mode.memory_available()
+                main = state.get("primary_output")
+                restore = {"power": None, "adaptive": None, "module": game_mode}
+                if profile["performance"]:
+                    previous = game_mode.power_profile()
+                    if previous and previous != "performance" and game_mode.power_profile("performance"):
+                        restore["power"] = previous
+                        note(f"game: power profile performance (was {previous})")
+                if main and re.fullmatch(r"[A-Za-z0-9_.-]{1,64}", main):
+                    sway_command(f"focus output {main}")
+                    if profile["vrr"]:
+                        current = next((o for o in ipc(backend_ipc, 3) if o.get("name") == main), {})
+                        if current.get("adaptive_sync_status") == "disabled" and sway_command(
+                                f"output {main} adaptive_sync on"):
+                            restore["adaptive"] = main
+                sway_command(f"bindsym --inhibited --no-repeat {exit_game_key} nop platinum-exit-game")
+                # A controller moves no pointer or keys Sway sees: keep the screen on while it's in front.
+                sway_command('for_window [app_id="gamescope"] inhibit_idle focus')
+                # A transient scope holds every process the game starts, so ending it ends them all.
+                unit = f"platinum-game-{os.getpid()}-{int(time.time())}"
+                scope = shutil.which("systemd-run")
+                if scope and not parent and (runtime_parent / "systemd/private").exists():
+                    command = [scope, "--user", "--scope", "--quiet", "--collect", "--unit", unit, *command]
+                else:
+                    unit = None
+                try:
+                    process = subprocess.Popen(command, env=game_environment, stdin=subprocess.DEVNULL,
+                                               stdout=desktop_log, stderr=subprocess.STDOUT, start_new_session=True)
+                except OSError as error:
+                    note(f"game: could not start Gamescope: {error}")
+                    game_mode.write_last(display_profile, {**started, "error": "Gamescope could not start."})
+                    finish_restore(restore)
+                    return None
+                game = {"process": process, "unit": unit, "restore": restore, "result": started}
+                freed = (now - before) // 1024 if isinstance(before, int) and now else None
+                started.update(memoryFreedMiB=freed, memoryAvailableMiB=now // 1024 if now else None)
+                state.update(game_mode=True, game_pid=process.pid, game_profile=profile["name"])
+                note(f"game: started {profile['name']!r} pid {process.pid}"
+                     + (f"; {freed} MiB more memory than before the desktop closed" if freed is not None else ""))
+                return process
+
+            def finish_restore(restore):
+                if restore.get("power") and not restore["module"].power_profile(restore["power"]):
+                    note(f"game: could not set the power profile back to {restore['power']}")
+                if restore.get("adaptive"):
+                    sway_command(f"output {restore['adaptive']} adaptive_sync off")
+                sway_command(f"unbindsym --inhibited --no-repeat {exit_game_key}")
+
+            def user_manager_environment():
+                # The person's systemd --user, not this session's private runtime.
+                return {"PATH": environment.get("PATH", os.defpath), "XDG_RUNTIME_DIR": str(runtime_parent)}
+
+            def stop_game(reason):
+                """Command-Option-Escape or `platinum-reality-session --control … exit-game`."""
+                if not game:
+                    return False
+                note(f"game: ending ({reason})")
+                game["result"]["ended"] = reason
+                if game["unit"]:
+                    try:
+                        subprocess.run(["systemctl", "--user", "kill", "--signal=SIGTERM", game["unit"] + ".scope"],
+                                       capture_output=True, timeout=10, env=user_manager_environment())
+                    except (OSError, subprocess.TimeoutExpired) as error:
+                        note(f"game: could not signal its scope: {error}")
+                else:
+                    try:
+                        os.killpg(game["process"].pid, signal.SIGTERM)
+                    except ProcessLookupError:
+                        pass
+                try:
+                    game["process"].wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    stop_owned(game["process"], group=True)
+                return True
+
+            def end_game():
+                """The game ended (or was ended): undo every change, and clean up what it left."""
+                nonlocal game
+                if game["unit"]:
+                    # Leftovers such as wineserver still hold memory and the GPU.
+                    try:
+                        subprocess.run(["systemctl", "--user", "stop", game["unit"] + ".scope"],
+                                       capture_output=True, timeout=30, env=user_manager_environment())
+                    except (OSError, subprocess.TimeoutExpired) as error:
+                        note(f"game: could not stop what it left running: {error}")
+                finish_restore(game["restore"])
+                result = game["result"]
+                result.update(exit=game["process"].returncode, minutes=round((time.time() - result["started"]) / 60, 1))
+                try:
+                    game["restore"]["module"].write_last(display_profile, result)
+                    game["restore"]["module"].renew_reopen_note(display_profile)
+                except (OSError, ValueError) as error:
+                    note(f"game: could not record the result or renew the reopen note: {error}")
+                note(f"game: ended with {game['process'].returncode} after {result['minutes']} min")
+                state.update(game_mode=False)
+                state.pop("game_pid", None)
+                state.pop("game_profile", None)
+                game = None
+
             def lock(refresh=False):
                 nonlocal locker, next_lock_retry
                 if not refresh and locker and locker.poll() is None and state.get("lock_ready"):
@@ -2007,8 +2158,9 @@ def run(options):
                         show_lock_everywhere()
                     if idle and idle.poll() is not None:
                         raise RuntimeError("Idle/lock monitor stopped; see idle.txt")
-                    if not state["ready"] or (options.experimental_extended and
-                            (span_generation != display_generation or now >= next_span_check)):
+                    # A game is full screen on the main display only, never spread over all of them.
+                    if not game and (not state["ready"] or (options.experimental_extended and
+                            (span_generation != display_generation or now >= next_span_check))):
                         tree = ipc(backend_ipc, 4)
                         windows = [n for n in nodes(tree) if n.get("app_id") and n.get("visible")]
                         if options.experimental_extended:
@@ -2040,6 +2192,8 @@ def run(options):
                             elif kind == SWAY_EVENT_WINDOW and event.get("change") in (
                                     "new", "close", "focus", "move", "fullscreen_mode"):
                                 next_span_check = 0
+                            elif event.get("binding", {}).get("command") == "nop platinum-exit-game":
+                                stop_game("Command-Option-Escape")
                             elif event.get("binding", {}).get("command") == "nop platinum-lock":
                                 note("lock: Ctrl+Alt+L")
                                 # Also a recovery key for an unresponsive lock UI; a second
@@ -2057,6 +2211,8 @@ def run(options):
                                     elif command == b"lock\n":
                                         note("lock: control request")
                                         ok = lock()
+                                    elif command == b"exit-game\n":
+                                        ok = stop_game("control request")
                                     elif command == b"resume\n":
                                         note("lock: after-resume refresh request")
                                         ok = lock(refresh=True)
@@ -2149,11 +2305,27 @@ def run(options):
                                     pass
                 # Restart Desktop (Lily Hewitt, 2026-11-12): after an update the desktop closes its
                 # applications as Log Out does and exits with RESTART_DESKTOP_EXIT; a new desktop
-                # starts in this session, without Log In, and reopens them.
-                if stopping or backend.poll() is not None or desktop.poll() != RESTART_DESKTOP_EXIT:
+                # starts in this session, without Log In, and reopens them. Game Mode closes them the
+                # same way (GAME_MODE_EXIT), runs the game in place of the desktop, then does the same.
+                if stopping or backend.poll() is not None:
                     break
-                state["desktop_restarts"] = state.get("desktop_restarts", 0) + 1
-                note(f"desktop: restart {state['desktop_restarts']} requested; starting a new desktop")
+                if game:
+                    end_game()
+                    reason = "the game ended"
+                elif desktop.poll() == GAME_MODE_EXIT and "PLATINUM_GAME_MODE" in child_environment:
+                    process = start_game()
+                    record()
+                    if process:
+                        desktop = process
+                        next_display_poll = 0
+                        continue
+                    reason = "the game could not start"
+                elif desktop.poll() == RESTART_DESKTOP_EXIT:
+                    state["desktop_restarts"] = state.get("desktop_restarts", 0) + 1
+                    reason = f"restart {state['desktop_restarts']} requested"
+                else:
+                    break
+                note(f"desktop: {reason}; starting a new desktop")
                 desktop = subprocess.Popen(arguments, env=child_environment, stdin=subprocess.DEVNULL,
                                            stdout=desktop_log, stderr=subprocess.STDOUT,
                                            start_new_session=True)
@@ -2165,6 +2337,9 @@ def run(options):
             state["desktop_exit"] = result
         finally:
             # All targets were started by this supervisor. Never contact inherited SWAYSOCK.
+            if game:
+                stop_game("the session ended")
+                end_game()
             stop_owned(idle, group=True)
             if desktop and desktop.poll() is None and backend and backend.poll() is not None:
                 # The Wayland client normally notices loss of the backend itself.
@@ -2230,7 +2405,7 @@ def adopt_previous_name(data):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--control", type=Path, help="Send lock/resume/status/logout or experimental primary choice to an owned session")
-    parser.add_argument("command", nargs="?", choices=("lock", "resume", "status", "logout", "primary"))
+    parser.add_argument("command", nargs="?", choices=("lock", "resume", "status", "logout", "primary", "exit-game"))
     parser.add_argument("connector", nargs="?")
     parser.add_argument("--launcher", type=Path, help="Qualified installed/staged platinum-reality launcher")
     parser.add_argument("--nested-check", action="store_true")

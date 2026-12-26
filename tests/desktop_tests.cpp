@@ -6532,6 +6532,110 @@ class DesktopTests : public QObject
         QCOMPARE(loggedOut.at(0).at(0).toInt(), 0);
         QVERIFY(!QFileInfo::exists(note.fileName()));
     }
+    // Game Mode (docs/game-mode.md): profiles are saved in the profile folder; Play closes the
+    // applications as Restart Desktop does, notes the game for the supervisor, and ends with GameModeExit.
+    void gameModeSavesProfilesAndHandsTheGameToTheSupervisor()
+    {
+        QTemporaryDir fixture;
+        QQuickView view;
+        const auto profile = fixture.path() + "/profile";
+        NativeManager manager(nullptr, &view, fixture.path(), profile, {});
+        QSignalSpy ended(&manager, &NativeManager::sessionEnded);
+        const QVariantMap game{{"name", "  Portal  "}, {"kind", "steam"}, {"executable", "400"}, {"fps", 60}};
+        QVERIFY(manager.saveGameProfile({}, {{"name", ""}, {"kind", "steam"}}).isEmpty());
+        QVERIFY(manager.saveGameProfile({}, {{"name", "Odd"}, {"kind", "flatpak"}}).isEmpty());
+        QVERIFY(manager.saveGameProfile("../x", game).isEmpty());
+        const auto id = manager.saveGameProfile({}, game);
+        QVERIFY(QRegularExpression("^[0-9a-f]{32}$").match(id).hasMatch());
+        QCOMPARE(manager.gameProfiles().value(id).toMap().value("name").toString(), QString("Portal"));
+        auto changed = game;
+        changed.insert("fps", 30);
+        QCOMPARE(manager.saveGameProfile(id, changed), id);
+        QCOMPARE(manager.gameProfiles().value(id).toMap().value("fps").toInt(), 30);
+        const auto other = manager.saveGameProfile({}, {{"name", "Doom"}, {"kind", "program"}, {"executable", "gzdoom"}});
+        QVERIFY(manager.deleteGameProfile(other));
+        QVERIFY(!manager.deleteGameProfile(other));
+        QCOMPARE(manager.gameProfiles().keys(), QStringList{id});
+        const auto resources = manager.gameModeResources();
+        QVERIFY(resources.value("availableMiB").toLongLong() > 0);
+        QVERIFY(resources.value("desktopMiB").toLongLong() > 0); // this test process, at least
+
+        // Only under a supervisor that runs games; an unknown game does nothing.
+        qunsetenv("PLATINUM_GAME_MODE");
+        QVERIFY(!NativeManager::gameModeAvailable());
+        manager.launchGameMode(id);
+        qputenv("PLATINUM_GAME_MODE", "76");
+        const auto unset = qScopeGuard([] { qunsetenv("PLATINUM_GAME_MODE"); });
+        manager.launchGameMode(QString(32, 'f'));
+        QCOMPARE(ended.count(), 0);
+        QVERIFY(!QFileInfo::exists(profile + "/game-mode-request.json"));
+        manager.launchGameMode(id, {"calculator"});
+        QCOMPARE(ended.count(), 1);
+        QCOMPARE(ended.at(0).at(0).toInt(), NativeManager::GameModeExit);
+        QFile request(profile + "/game-mode-request.json");
+        QVERIFY(request.open(QIODevice::ReadOnly));
+        const auto saved = QJsonDocument::fromJson(request.readAll()).object();
+        QCOMPARE(saved.value("profile").toString(), id);
+        QVERIFY(saved.value("memAvailable").toInteger() > 0);
+        QFile note(profile + "/reopen-after-restart.json");
+        QVERIFY(note.open(QIODevice::ReadOnly));
+        QCOMPARE(QJsonDocument::fromJson(note.readAll()).object().value("shell").toArray(), QJsonArray{"calculator"});
+        // What the supervisor wrote when the game ended.
+        QFile last(profile + "/game-mode-last.json");
+        QVERIFY(last.open(QIODevice::WriteOnly));
+        last.write(R"({"profile":"Portal","minutes":42.5})");
+        last.close();
+        QCOMPARE(manager.lastGame().value("minutes").toDouble(), 42.5);
+    }
+    void gameModeWindowPlaysASavedGameFromTheSpecialMenu()
+    {
+        QTemporaryDir root;
+        QDir().mkpath(root.filePath("profile"));
+        qputenv("PLATINUM_GAME_MODE", "76");
+        const auto unset = qScopeGuard([] { qunsetenv("PLATINUM_GAME_MODE"); });
+        QQuickView view; view.resize(1120, 760);
+        NativeManager manager(nullptr, &view, root.path(), root.filePath("profile"), {});
+        const auto id = manager.saveGameProfile({}, {{"name", "GTA VI"}, {"kind", "program"},
+                                                     {"executable", "~/.local/bin/gta"}, {"arguments", QStringList{"--run"}},
+                                                     {"render", "1280x720"}, {"fps", 30}});
+        QVERIFY(!id.isEmpty());
+        QSignalSpy ended(&manager, &NativeManager::sessionEnded);
+        view.rootContext()->setContextProperty("manager", &manager);
+        view.setSource(QUrl("qrc:/desktop/src/desktop/Desktop.qml"));
+        QVERIFY(view.status() != QQuickView::Error);
+        const auto clearView = qScopeGuard([&] { view.setSource({}); });
+        view.show(); QVERIFY(QTest::qWaitForWindowExposed(&view));
+        auto *desktop = view.rootObject();
+        bool listed = false;
+        for (int index = 0; index < 12 && !listed; ++index)
+        {
+            QVariant entries;
+            QMetaObject::invokeMethod(desktop, "shellMenuEntries", Q_RETURN_ARG(QVariant, entries), Q_ARG(QVariant, index));
+            for (const auto &entry : entries.toList())
+                listed = listed || entry.toMap().value("text").toString() == "Game Mode…";
+        }
+        QVERIFY(listed);
+        QVERIFY(QMetaObject::invokeMethod(desktop, "dispatchShellCommand", Q_ARG(QVariant, QVariant("game-mode")), Q_ARG(QVariant, QVariant(0))));
+        auto *window = desktop->findChild<QObject *>("game-mode-window");
+        QVERIFY(window);
+        QTRY_VERIFY(window->property("opened").toBool());
+        const auto item = [&](const QString &name) { view.grabWindow(); return visualItem(view.contentItem(), name); };
+        QTRY_VERIFY(item("game-profile-selection"));
+        QVERIFY(QMetaObject::invokeMethod(window, "refresh", Q_ARG(QVariant, id)));
+        QCOMPARE(item("game-name")->property("text").toString(), QString("GTA VI"));
+        QCOMPARE(item("game-render")->property("text").toString(), QString("1280x720"));
+        QVERIFY(item("game-performance")->property("checked").toBool()); // on unless turned off
+        QVERIFY(item("game-resources")->property("text").toString().startsWith("Memory free now: "));
+        QTest::qWait(500);
+        QVERIFY(view.grabWindow().save(QCoreApplication::applicationDirPath() + "/artifacts/game-mode-window.png"));
+        auto *play = item("game-mode-launch");
+        QVERIFY(play && play->isEnabled());
+        QTest::mouseClick(&view, Qt::LeftButton, {}, play->mapToScene(QPointF(play->width() / 2, play->height() / 2)).toPoint());
+        QTRY_COMPARE(ended.count(), 1);
+        QCOMPARE(ended.at(0).at(0).toInt(), NativeManager::GameModeExit);
+        QVERIFY(QFileInfo::exists(root.filePath("profile/game-mode-request.json")));
+        QCOMPARE(manager.gameProfiles().value(id).toMap().value("arguments").toStringList(), QStringList{"--run"});
+    }
     void realDesktopIconCanBeSelectedMovedAndRestored()
     {
         QTemporaryDir fixture;

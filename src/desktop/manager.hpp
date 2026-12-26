@@ -225,6 +225,7 @@ class NativeManager final : public QAbstractListModel
     // Workspaces, as in Sway/i3 (Lily Hewitt, 2026-11-12): the one showing on the current screen.
     Q_PROPERTY(int shownWorkspace READ shownWorkspace NOTIFY contextChanged)
     Q_PROPERTY(bool restartDesktopAvailable READ restartDesktopAvailable CONSTANT)
+    Q_PROPERTY(bool gameModeAvailable READ gameModeAvailable CONSTANT)
     // Each screen's connector name and the workspace it shows, for the desktop's own windows.
     Q_PROPERTY(QVariantMap screenWorkspaces READ screenWorkspaces NOTIFY contextChanged)
     Q_PROPERTY(QString workspace READ workspace CONSTANT)
@@ -545,6 +546,19 @@ class NativeManager final : public QAbstractListModel
     static bool restartDesktopAvailable();
     // Called once the new desktop is up: reopens what restartDesktop() wrote down.
     void reopenAfterRestart();
+    // Game Mode (docs/game-mode.md): the applications close as for Restart Desktop, the desktop
+    // exits with GameModeExit, the supervisor runs the chosen game alone with Gamescope, and a new
+    // desktop reopens them afterwards. Profiles live in <profile>/game-profiles.json.
+    static constexpr int GameModeExit = 76;
+    static bool gameModeAvailable();
+    Q_INVOKABLE QVariantMap gameProfiles() const;
+    Q_INVOKABLE QString saveGameProfile(const QString &id, const QVariantMap &profile);
+    Q_INVOKABLE bool deleteGameProfile(const QString &id);
+    Q_INVOKABLE void launchGameMode(const QString &id, const QStringList &shellWindows = {});
+    // Memory now, what the desktop and its applications use (freed by Game Mode), and the GPU's.
+    Q_INVOKABLE QVariantMap gameModeResources() const;
+    // What the last game did (the supervisor writes it when the game ends).
+    Q_INVOKABLE QVariantMap lastGame() const;
     // After an update the App Store, a program of its own, closes and opens on the new version,
     // unless it is working (it refuses to close then, and is new the next time it opens).
     void reopenUpdatedPrograms();
@@ -795,7 +809,8 @@ class NativeManager final : public QAbstractListModel
     bool m_documentsQueued = false;
     frankenstein::policy::ApplicationId m_desktopApplication;
     qulonglong m_nextApp = 0, m_nextWindow = 0, m_nextTracking = 0;
-    bool m_quitting = false, m_allowExit = false, m_restartingDesktop = false;
+    bool m_quitting = false, m_allowExit = false, m_restartingDesktop = false, m_enteringGameMode = false;
+    bool noteOpenApplications(const QStringList &shellWindows);
     bool m_flushQueued = false;
     bool m_synchronizationDeferred = false;
     QSet<qulonglong> m_shellModals;

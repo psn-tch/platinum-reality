@@ -24,7 +24,8 @@ LAUNCHER = """#!/usr/bin/env python3
 import os, signal, subprocess, sys, time
 here = os.path.dirname(os.path.abspath(__file__))
 with open(os.path.join(here, 'starts'), 'a') as starts:
-    starts.write('%d %s\\n' % (os.getpid(), os.environ.get('PLATINUM_DESKTOP_RESTART', '-')))
+    starts.write('%d %s %s\\n' % (os.getpid(), os.environ.get('PLATINUM_DESKTOP_RESTART', '-'),
+                                   os.environ.get('PLATINUM_GAME_MODE', '-')))
 # native-probe registers on a session bus; like the real launcher, each desktop has its own.
 probe = subprocess.Popen(['dbus-run-session', '--', {probe!r}, 'Desktop', '--start-fullscreen'],
                          start_new_session=True)
@@ -38,6 +39,22 @@ while probe.poll() is None:
         sys.exit(code)
     time.sleep(0.05)
 sys.exit(probe.returncode)
+"""
+
+
+# Game Mode's stand-ins: Gamescope records how it was run and runs the game; powerprofilesctl keeps
+# its profile in a file, never the computer's.
+GAMESCOPE = """#!/usr/bin/env python3
+import json, os, subprocess, sys
+if sys.argv[1:] == ['--help']:
+    sys.stderr.write('  --adaptive-sync\\n  --hdr-enabled\\n  --expose-wayland\\n  --steam\\n')
+    sys.exit(0)
+with open({record!r}, 'w') as record:
+    json.dump({{'argv': sys.argv[1:], 'environment': dict(os.environ)}}, record)
+sys.exit(subprocess.run(sys.argv[sys.argv.index('--') + 1:]).returncode)
+"""
+POWER = """#!/bin/sh
+case "$1" in get) cat {state!r} ;; set) printf %s "$2" > {state!r} ;; *) exit 2 ;; esac
 """
 
 
@@ -99,9 +116,10 @@ class RestartDesktopTests(unittest.TestCase):
             cls.log.close()
         cls.directory.cleanup()
 
-    def supervise(self, name):
+    def supervise(self, name, prepare=None):
         stage = Path(self.directory.name) / name
         stage.mkdir()
+        environment = prepare(stage) if prepare else self.environment
         launcher = stage / 'platinum-reality'
         launcher.write_text(LAUNCHER.format(probe=str(BUILD / 'native-probe')))
         launcher.chmod(0o755)
@@ -109,7 +127,7 @@ class RestartDesktopTests(unittest.TestCase):
         child = subprocess.Popen([sys.executable, '-B', str(PROJECT / 'scripts/standalone-session.py'),
                                   '--nested-check', '--launcher', str(launcher), '--evidence', str(evidence),
                                   '--profile', str(stage / 'profile')],
-                                 env=self.environment, stdin=subprocess.DEVNULL,
+                                 env=environment, stdin=subprocess.DEVNULL,
                                  stdout=(stage / 'supervisor-out.txt').open('wb'), stderr=subprocess.STDOUT)
         self.addCleanup(lambda: child.poll() is None and (child.send_signal(signal.SIGTERM), child.wait(20)))
         return child, stage, evidence / 'session.json'
@@ -144,6 +162,79 @@ class RestartDesktopTests(unittest.TestCase):
         self.assertEqual(self.read(state).get('desktop_exit'), 0)
         self.assertTrue(self.read(state).get('finished'))
         self.assertEqual(len((stage / 'starts').read_text().splitlines()), 2)
+
+    def game_mode_tools(self, stage):
+        tools = stage / 'bin'
+        tools.mkdir()
+        (tools / 'gamescope').write_text(GAMESCOPE.format(record=str(stage / 'gamescope.json')))
+        (tools / 'powerprofilesctl').write_text(POWER.format(state=str(stage / 'power')))
+        (stage / 'power').write_text('balanced')
+        (stage / 'game').write_text('#!/bin/sh\nexec sleep 600\n')
+        for path in (tools / 'gamescope', tools / 'powerprofilesctl', stage / 'game'):
+            path.chmod(0o755)
+        return dict(self.environment, PATH=str(tools) + ':' + self.environment['PATH'])
+
+    def choose_game(self, stage, profile):
+        folder = stage / 'profile'
+        folder.mkdir(exist_ok=True)
+        (folder / 'game-profiles.json').write_text(json.dumps({'0' * 32: profile}))
+        (folder / 'game-mode-request.json').write_text(json.dumps({'profile': '0' * 32, 'memAvailable': 1024}))
+        # The desktop's note of what to reopen, as written when it closed long ago.
+        (folder / 'reopen-after-restart.json').write_text(json.dumps({'shell': ['calculator'],
+                                                                       'written': int(time.time()) - 3600}))
+        (stage / 'exit-code').write_text('76')
+
+    def control(self, state, command):
+        return subprocess.run([sys.executable, '-B', str(PROJECT / 'scripts/standalone-session.py'),
+                               '--control', self.read(state)['control'], command],
+                              env=self.environment, capture_output=True, timeout=20)
+
+    def test_game_mode_runs_the_game_alone_then_a_new_desktop(self):
+        child, stage, state = self.supervise('game', self.game_mode_tools)
+        first = wait(lambda: (s := self.read(state)).get('ready') and s, 30)
+        self.assertTrue(first, 'The first desktop never became ready')
+        self.assertEqual((stage / 'starts').read_text().split()[2], '76')  # Game Mode is offered
+        self.choose_game(stage, {'name': 'Test Game', 'kind': 'program', 'executable': str(stage / 'game'),
+                                 'arguments': ['--level', 'one two'], 'render': '1280x720', 'fps': 30,
+                                 'upscaler': 'fsr', 'performance': True})
+        playing = wait(lambda: (s := self.read(state)).get('game_mode') and s, 30)
+        self.assertTrue(playing, (stage / 'evidence/supervisor.txt').read_text())
+        self.assertEqual(playing['backend_pid'], first['backend_pid'])  # the same Sway, still locked by it
+        run = wait(lambda: self.read(stage / 'gamescope.json'), 10)
+        self.assertEqual(run['argv'], ['--fullscreen', '-w', '1280', '-h', '720', '-S', 'fit', '-F', 'fsr',
+                                       '-r', '30', '--expose-wayland', '--', str(stage / 'game'),
+                                       '--level', 'one two'])
+        # The game can't reach the closed desktop's session control, and has the person's runtime.
+        self.assertNotIn('PLATINUM_SESSION_CONTROL', run['environment'])
+        self.assertEqual(run['environment']['XDG_RUNTIME_DIR'], str(self.runtime))
+        self.assertEqual((stage / 'power').read_text(), 'performance')
+        self.assertFalse((stage / 'profile/game-mode-request.json').exists())  # used once
+        self.assertEqual(len((stage / 'starts').read_text().splitlines()), 1)  # no desktop meanwhile
+        # Command-Option-Escape, or the same from another terminal.
+        self.assertEqual(self.control(state, 'exit-game').returncode, 0)
+        back = wait(lambda: (s := self.read(state)).get('ready') and not s.get('game_mode')
+                    and len((stage / 'starts').read_text().splitlines()) == 2 and s, 30)
+        self.assertTrue(back, (stage / 'evidence/supervisor.txt').read_text())
+        self.assertEqual((stage / 'power').read_text(), 'balanced')
+        last = self.read(stage / 'profile/game-mode-last.json')
+        self.assertEqual((last['profile'], last['ended']), ('Test Game', 'control request'))
+        # Dated as the game ended, so the new desktop reopens the applications after a long game.
+        reopen = self.read(stage / 'profile/reopen-after-restart.json')
+        self.assertLess(abs(reopen['written'] - time.time()), 60)
+        self.assertEqual(reopen['shell'], ['calculator'])
+        self.assertIsNone(child.poll())
+
+    def test_a_game_that_cannot_start_brings_the_desktop_back(self):
+        child, stage, state = self.supervise('no-game', self.game_mode_tools)
+        self.assertTrue(wait(lambda: self.read(state).get('ready'), 30))
+        self.choose_game(stage, {'name': 'Missing', 'kind': 'program', 'executable': str(stage / 'nowhere')})
+        self.assertTrue(wait(lambda: len((stage / 'starts').read_text().splitlines()) == 2
+                             and self.read(state).get('ready'), 30), (stage / 'evidence/supervisor.txt').read_text())
+        last = self.read(stage / 'profile/game-mode-last.json')
+        self.assertIn('could not be found', last.get('error', ''))
+        self.assertEqual((stage / 'power').read_text(), 'balanced')
+        self.assertFalse(self.read(state).get('game_mode'))
+        self.assertIsNone(child.poll())
 
     def test_a_failing_desktop_is_not_restarted(self):
         child, stage, state = self.supervise('failure')

@@ -72,6 +72,7 @@
 #include <QMouseEvent>
 #include <QQmlContext>
 #include <QSaveFile>
+#include <QUuid>
 #include <QScopedValueRollback>
 #include <QTimer>
 #include <QWaylandClient>
@@ -3564,6 +3565,11 @@ void NativeManager::quitSession(const QString &reason)
                                    m_restartingDesktop = false;
                                    QFile::remove(m_profile + "/reopen-after-restart.json");
                                }
+                               if (m_enteringGameMode)
+                               {
+                                   m_enteringGameMode = false;
+                                   QFile::remove(m_profile + "/game-mode-request.json");
+                               }
                                emit errorOccurred(
                                    "The session remains open. Save or close application windows, "
                                    "then try again.");
@@ -3584,7 +3590,7 @@ void NativeManager::endSession()
         return;
     }
     m_allowExit = true;
-    emit sessionEnded(m_restartingDesktop ? RestartDesktopExit : 0);
+    emit sessionEnded(m_enteringGameMode ? GameModeExit : m_restartingDesktop ? RestartDesktopExit : 0);
 }
 bool NativeManager::restartDesktopAvailable()
 {
@@ -3600,6 +3606,21 @@ void NativeManager::restartDesktop(const QStringList &shellWindows)
                            "use the new version.");
         return;
     }
+    if (!noteOpenApplications(shellWindows))
+    {
+        emit errorOccurred("The desktop could not note its open applications, so it was not restarted.");
+        return;
+    }
+    m_restartingDesktop = true;
+    quitSession("Restart Desktop");
+    if (!m_quitting)
+    {
+        m_restartingDesktop = false;
+        QFile::remove(m_profile + "/reopen-after-restart.json");
+    }
+}
+bool NativeManager::noteOpenApplications(const QStringList &shellWindows)
+{
     // The applications with windows, by their desktop entries; ones without an entry can't be
     // started again and are only asked to close.
     QJsonArray applications;
@@ -3617,22 +3638,132 @@ void NativeManager::restartDesktop(const QStringList &shellWindows)
         if (QRegularExpression("^[a-z][a-z-]{0,40}$").match(action).hasMatch())
             shell.append(action);
     QSaveFile file(m_profile + "/reopen-after-restart.json");
-    if (!file.open(QIODevice::WriteOnly) ||
-        file.write(QJsonDocument(QJsonObject{{"applications", applications}, {"shell", shell},
-                                             {"written", QDateTime::currentSecsSinceEpoch()}})
-                       .toJson()) < 0 ||
-        !file.commit())
+    return file.open(QIODevice::WriteOnly) &&
+           file.write(QJsonDocument(QJsonObject{{"applications", applications}, {"shell", shell},
+                                                {"written", QDateTime::currentSecsSinceEpoch()}})
+                          .toJson()) >= 0 &&
+           file.commit();
+}
+namespace
+{
+QJsonObject readSmallJson(const QString &path, qint64 limit)
+{
+    QFile file(path);
+    if (QFileInfo(path).isSymLink() || !file.open(QIODevice::ReadOnly) || file.size() > limit)
+        return {};
+    return QJsonDocument::fromJson(file.readAll()).object();
+}
+// /proc/meminfo, in KiB.
+qint64 memoryField(const QByteArray &name)
+{
+    QFile file("/proc/meminfo");
+    if (!file.open(QIODevice::ReadOnly))
+        return -1;
+    for (const auto &line : file.readAll().split('\n'))
+        if (line.startsWith(name + ':'))
+            return line.mid(name.size() + 1).trimmed().split(' ').value(0).toLongLong();
+    return -1;
+}
+qint64 gpuMemory(const char *field)
+{
+    qint64 most = -1;
+    for (const auto &card : QDir("/sys/class/drm").entryList({"card[0-9]*"}, QDir::Dirs | QDir::System))
     {
-        emit errorOccurred("The desktop could not note its open applications, so it was not restarted.");
+        QFile file("/sys/class/drm/" + card + "/device/" + field);
+        if (!card.contains('-') && file.open(QIODevice::ReadOnly))
+            most = std::max(most, file.readAll().trimmed().toLongLong());
+    }
+    return most;
+}
+}
+bool NativeManager::gameModeAvailable()
+{
+    return qEnvironmentVariable("PLATINUM_GAME_MODE") == QString::number(GameModeExit);
+}
+QVariantMap NativeManager::gameProfiles() const
+{
+    return readSmallJson(m_profile + "/game-profiles.json", 256 * 1024).toVariantMap();
+}
+QString NativeManager::saveGameProfile(const QString &id, const QVariantMap &profile)
+{
+    // The supervisor checks every setting again (scripts/game_mode.py) before it runs anything.
+    static const QRegularExpression profileId("^[0-9a-f]{32}$");
+    const auto name = profile.value("name").toString().trimmed();
+    const auto kind = profile.value("kind").toString();
+    if (name.isEmpty() || name.size() > 100 || !QStringList{"program", "steam", "wine"}.contains(kind) ||
+        (!id.isEmpty() && !profileId.match(id).hasMatch()))
+        return {};
+    auto profiles = readSmallJson(m_profile + "/game-profiles.json", 256 * 1024);
+    const auto key = id.isEmpty() ? QUuid::createUuid().toString(QUuid::Id128) : id;
+    auto saved = QJsonObject::fromVariantMap(profile);
+    saved["name"] = name;
+    profiles[key] = saved;
+    QSaveFile file(m_profile + "/game-profiles.json");
+    if (!file.open(QIODevice::WriteOnly) || file.write(QJsonDocument(profiles).toJson()) < 0 || !file.commit())
+        return {};
+    return key;
+}
+bool NativeManager::deleteGameProfile(const QString &id)
+{
+    auto profiles = readSmallJson(m_profile + "/game-profiles.json", 256 * 1024);
+    if (!profiles.contains(id))
+        return false;
+    profiles.remove(id);
+    QSaveFile file(m_profile + "/game-profiles.json");
+    return file.open(QIODevice::WriteOnly) && file.write(QJsonDocument(profiles).toJson()) >= 0 && file.commit();
+}
+void NativeManager::launchGameMode(const QString &id, const QStringList &shellWindows)
+{
+    if (m_quitting || shellModal() || !gameModeAvailable() || !gameProfiles().contains(id))
+        return;
+    QSaveFile request(m_profile + "/game-mode-request.json");
+    if (!noteOpenApplications(shellWindows) || !request.open(QIODevice::WriteOnly) ||
+        request.write(QJsonDocument(QJsonObject{{"profile", id}, {"memAvailable", memoryField("MemAvailable")},
+                                                {"written", QDateTime::currentSecsSinceEpoch()}})
+                          .toJson()) < 0 ||
+        !request.commit())
+    {
+        QFile::remove(m_profile + "/reopen-after-restart.json");
+        emit errorOccurred("Game Mode could not note the open applications, so the game was not started.");
         return;
     }
-    m_restartingDesktop = true;
-    quitSession("Restart Desktop");
+    // As Restart Desktop: applications close (they may ask to save first), then the desktop exits.
+    m_restartingDesktop = m_enteringGameMode = true;
+    quitSession("Game Mode");
     if (!m_quitting)
     {
-        m_restartingDesktop = false;
+        m_restartingDesktop = m_enteringGameMode = false;
         QFile::remove(m_profile + "/reopen-after-restart.json");
+        QFile::remove(m_profile + "/game-mode-request.json");
     }
+}
+QVariantMap NativeManager::gameModeResources() const
+{
+    // What this desktop and everything it started use (its session): what Game Mode frees.
+    qint64 desktop = 0;
+    const auto session = getsid(0);
+    for (const auto &entry : QDir("/proc").entryList(QDir::Dirs | QDir::NoDotAndDotDot))
+    {
+        bool number = false;
+        const auto pid = entry.toInt(&number);
+        if (!number || getsid(pid) != session)
+            continue;
+        QFile rollup("/proc/" + entry + "/smaps_rollup");
+        if (!rollup.open(QIODevice::ReadOnly))
+            continue;
+        for (const auto &line : rollup.readAll().split('\n'))
+            if (line.startsWith("Pss:"))
+                desktop += line.mid(4).trimmed().split(' ').value(0).toLongLong();
+    }
+    const auto mib = [](qint64 kib) { return kib < 0 ? QVariant() : QVariant(kib / 1024); };
+    const auto bytes = [](qint64 value) { return value < 0 ? QVariant() : QVariant(value / (1024 * 1024)); };
+    return {{"totalMiB", mib(memoryField("MemTotal"))}, {"availableMiB", mib(memoryField("MemAvailable"))},
+            {"desktopMiB", mib(desktop)}, {"gpuMemoryMiB", bytes(gpuMemory("mem_info_vram_total"))},
+            {"gpuSharedMiB", bytes(gpuMemory("mem_info_gtt_total"))}};
+}
+QVariantMap NativeManager::lastGame() const
+{
+    return readSmallJson(m_profile + "/game-mode-last.json", 64 * 1024).toVariantMap();
 }
 void NativeManager::reopenUpdatedPrograms()
 {

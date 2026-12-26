@@ -243,6 +243,22 @@ FocusScope {
             "<li>The close box deletes a note. If it has text, you are asked first.</li>" +
             "<li>Command-N makes another note and Command-W closes the one you are in. " +
             "<b>Hide All Notes</b> puts them away without losing them.</li></ul>"},
+        {id: "game-mode", title: "Game Mode", body:
+            "<h3>Game Mode</h3>" +
+            "<p>Choose <b>Special ▸ Game Mode…</b> to give a game the whole computer. Your applications " +
+            "close (any can ask you to save first), the desktop closes, and the game runs alone on the main " +
+            "display through Gamescope. When you quit the game, the desktop comes back and your applications " +
+            "open again.</p><ul>" +
+            "<li><b>Runs with</b>: the game's own program (or a launcher that stays open while the game runs), " +
+            "Steam (by its App ID) or Wine (its .exe).</li>" +
+            "<li><b>Game resolution</b>: the size the game draws at, fitted to the screen. Empty is the screen's " +
+            "own. Upscaling is off unless you choose AMD FSR, NVIDIA NIS or Smooth.</li>" +
+            "<li><b>Frame rate</b>: 30 FPS is the steadiest on a handheld. 40 FPS is even only on a 120 Hz screen.</li>" +
+            "<li><b>Performance power mode</b> switches the power profile to Performance while you play and " +
+            "back afterwards. <b>Feral GameMode</b> also applies Feral's tuning.</li>" +
+            "<li><b>Performance overlay</b> shows MangoHud's frame rate and timings.</li></ul>" +
+            "<p>The lock screen, sleep and Ctrl-Alt-L work during a game. To end a game that won't quit, " +
+            "press <b>Command-Option-Escape</b>.</p>"},
         {id: "keys", title: "Keyboard shortcuts", body:
             "<h3>Keyboard shortcuts</h3>" +
             "<p>The Command key (⌘) is the Windows or Super key. Command shortcuts work in every " +
@@ -265,6 +281,7 @@ FocusScope {
             "<li>F10: open the menu bar from the keyboard (arrows to move, Return to choose)</li>" +
             "<li>Alt-D: Applications…</li>" +
             "<li>Ctrl-Alt-L: lock the screen</li>" +
+            "<li>Command-Option-Escape: in Game Mode, end the game</li>" +
             "<li>Ctrl-Alt-Escape: free the pointer from a game that holds on to it</li></ul>" +
             "<p>On the desktop, with an icon selected:</p><ul>" +
             "<li>Command-I: Get Info. Command-D: Duplicate</li>" +

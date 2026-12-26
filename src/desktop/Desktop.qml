@@ -425,6 +425,7 @@ Rectangle {
         else if(action==="handheld")handheldPanel.edit()
         else if(action==="sleep")manager.sleepComputer()
         else if(action==="lock-screen")manager.lockScreen()
+        else if(action==="game-mode")gameModeWindow.open()
         else if(action==="restart")manager.restartComputer()
         else if(action==="shut-down")manager.shutDownComputer()
         else if(action==="about")aboutComputer.open()
@@ -804,7 +805,10 @@ Rectangle {
             {text:"Empty Trash…",key:"⇧⌘⌫",action:"empty-trash",name:"empty-trash",enabled:ready},
             {separator:true,action:"separator"},
             {text:"Eject",key:"⌘E",action:"eject",enabled:desktopFiles.selectedDrive!=="" && manager.removableMedia.canEject(desktopFiles.selectedDrive)},
-            {separator:true,action:"separator"}].concat(manager.powerAvailable ? [
+            {separator:true,action:"separator"}].concat(manager.gameModeAvailable ? [
+            // Not in 9.2.2 (Lily Hewitt, 2026-12-26): a game alone on the screen (GameModeWindow.qml).
+            {text:"Game Mode…",action:"game-mode",name:"game-mode"},
+            {separator:true,action:"separator"}] : []).concat(manager.powerAvailable ? [
             // Not in 9.2.2 (Lily Hewitt, 2026-11-11): lock before walking away; Control-Option-L too.
             {text:"Lock Screen",key:"⌃⌥L",action:"lock-screen",name:"lock-screen"},
             {text:"Sleep",action:"sleep"},
@@ -2557,6 +2561,12 @@ Rectangle {
         onAboutToShow:seconds=15
         onAccepted:manager.keepDisplayChange()
         onRejected:manager.revertDisplayChange()
+    }
+    GameModeWindow {
+        id:gameModeWindow;sessionManager:manager
+        // After the dialog has let go of the keyboard: the desktop won't close under a dialog.
+        onLaunchRequested:id=>Qt.callLater(function(){
+            manager.launchGameMode(id,desktop.openShellApplications().map(function(w){return String(w.id).slice(6)}))})
     }
     Connections {
         target:manager
