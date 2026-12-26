@@ -39,6 +39,29 @@ class PolicyTests : public QObject
 {
     Q_OBJECT
   private slots:
+    void selectingAWindowKeepsOtherDisplaysStacking()
+    {
+        auto s = initial();
+        twoScreens(s);
+        addAppAt(s, 1, 1, {100, 100});
+        dispatch(s, RegisterWindow{{2}, {1}, {{2100, 100}, {640, 480}}, true});
+        addAppAt(s, 2, 3, {2250, 160});
+        dispatch(s, ActivateWindow{{2}});
+        dispatch(s, ActivateWindow{{3}});
+        dispatch(s, ActivateWindow{{1}});
+        QCOMPARE(s.active.window, std::optional<WindowId>{WindowId{1}});
+        QCOMPARE(visible_order(s), (std::vector<WindowId>{{2}, {3}, {1}}));
+
+        dispatch(s, SetPosition{{1}, {2200, 180}});
+        QCOMPARE(window_screen(s, {1}), std::size_t(1));
+        QCOMPARE(s.windows.at({1}).application, ApplicationId{1});
+        dispatch(s, ActivateWindow{{2}});
+        QCOMPARE(s.active.window, std::optional<WindowId>{WindowId{2}});
+        QCOMPARE(visible_order(s), (std::vector<WindowId>{{3}, {1}, {2}}));
+
+        dispatch(s, RemoveApplication{{1}});
+        QCOMPARE(visible_order(s), (std::vector<WindowId>{{3}}));
+    }
     void workspaceSwitchHidesOnlyThatScreensWindows()
     {
         auto s = initial(); twoScreens(s);

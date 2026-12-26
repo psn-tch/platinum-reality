@@ -180,6 +180,13 @@ class ManagedWindow final : public QObject
     bool authentication = false;
     int z = 0;
     QSize userSize;
+    struct DisconnectedPlacement
+    {
+        DisplayOutput output;
+        QPoint offset;
+        QSize size;
+    };
+    std::optional<DisconnectedPlacement> disconnectedPlacement;
     // Where zoom moved the window from, to fit it on the zoom box's screen; empty if it did not move.
     std::optional<QPoint> userPosition;
     bool zoomed = false;
@@ -208,6 +215,7 @@ class ManagedWindow final : public QObject
 class NativeManager final : public QAbstractListModel
 {
     Q_OBJECT
+    friend class DesktopTests; // Exercise monitor policy without a Wayland socket.
     Q_PROPERTY(QString activeApplication READ activeApplication NOTIFY contextChanged)
     Q_PROPERTY(int menuBarHeight READ menuBarHeight NOTIFY menuBarHeightChanged)
     Q_PROPERTY(bool canCloseActiveWindow READ canCloseActiveWindow NOTIFY contextChanged)
@@ -226,6 +234,7 @@ class NativeManager final : public QAbstractListModel
     Q_PROPERTY(QRect primaryDisplayRect READ primaryDisplayRect NOTIFY displayLayoutChanged)
     // Monitors control panel: {name, x, y, width, height, scale, transform, primary, internal}.
     Q_PROPERTY(QVariantList displayOutputs READ displayOutputs NOTIFY displayLayoutChanged)
+    Q_PROPERTY(bool mirroredDisplays READ mirroredDisplays NOTIFY displayLayoutChanged)
     // A published topology (the extended display session) and the supervisor's control socket.
     Q_PROPERTY(bool displayArrangementAvailable READ displayArrangementAvailable NOTIFY displayLayoutChanged)
     Q_PROPERTY(bool displayRequestBusy READ displayRequestBusy NOTIFY displayRequestChanged)
@@ -430,6 +439,16 @@ class NativeManager final : public QAbstractListModel
         return m_state.active.desktop;
     }
     Q_INVOKABLE bool activateDesktop();
+    Q_INVOKABLE bool activateDesktopAt(int x, int y);
+    Q_INVOKABLE bool activateDesktopOn(const QString &output);
+    Q_INVOKABLE QString focusedOutput() const;
+    Q_INVOKABLE QString pointerOutput() const;
+    Q_INVOKABLE QString outputAt(int x, int y) const;
+    Q_INVOKABLE QVariantMap monitorContext(const QString &output) const;
+    Q_INVOKABLE bool activateMonitorWindow(const QString &output, qulonglong id);
+    Q_INVOKABLE void activateMonitorApplication(const QString &output, qulonglong id);
+    Q_INVOKABLE void hideMonitorApplication(const QString &output, bool others);
+    bool mirroredDisplays() const;
     bool shellModal() const
     {
         return !m_shellModals.isEmpty();
@@ -671,6 +690,16 @@ class NativeManager final : public QAbstractListModel
     QWaylandQuickCompositor *m_compositor;
     QQuickView *m_view;
     std::size_t currentScreen() const;
+    QString windowMonitor(frankenstein::policy::WindowId id) const;
+    qulonglong monitorWindow(const QString &output) const;
+    void updateMonitorContexts();
+    void selectMenuProvider(MenuBroker *broker, ManagedWindow *active);
+    QHash<QString, qulonglong> m_monitorSelection;
+    QHash<QString, MenuBroker *> m_monitorBrokers;
+    QList<qulonglong> m_focusHistory;
+    QString m_keyboardMonitor;
+    QString m_lastFocusOutput;
+    qulonglong m_lastFocusWindow = 0;
     void updateScreens(const DisplayLayout &layout);
     std::optional<DisplayLayout> m_displayLayout;
     DisplayDetails m_displayDetails;

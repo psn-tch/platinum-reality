@@ -1,4 +1,5 @@
 #include <QDateTime>
+#include <QCursor>
 #include "applications/application_catalog.hpp"
 #include "desktop/appearance_settings.hpp"
 #include "desktop/alert_sounds.hpp"
@@ -4194,6 +4195,221 @@ class DesktopTests : public QObject
         QVERIFY(!item("sound-startup-play")->isEnabled());
         QTest::keyClick(&view, Qt::Key_Escape);
         QTRY_VERIFY(!panel->property("visible").toBool());
+    }
+    void launchersOpenOnThePointerMonitorWithoutChangingThePrimaryDisplay()
+    {
+        QTemporaryDir root;
+        QQuickView view;
+        view.setResizeMode(QQuickView::SizeRootObjectToView);
+        view.resize(1700, 760);
+        NativeManager manager(nullptr, &view, root.path(), root.filePath("profile"), {});
+        view.rootContext()->setContextProperty("manager", &manager);
+        view.setSource(QUrl("qrc:/desktop/src/desktop/Desktop.qml"));
+        QVERIFY(view.status() != QQuickView::Error);
+        const auto clearView = qScopeGuard([&] { view.setSource({}); });
+        const auto originalCursor = QCursor::pos();
+        const auto restorePointer = qScopeGuard([&] { QCursor::setPos(originalCursor); });
+        view.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&view));
+        const DisplayOutput left{"Left", {0, 0, 900, 760}};
+        const DisplayOutput right{"Right", {900, 100, 800, 660}};
+        const auto layout = DisplayLayout::create({left, right}, left.name, DisplayLayout::Mode::Extend);
+        QVERIFY(layout);
+        manager.setDisplayLayout(*layout);
+        QVERIFY(manager.activateDesktopOn(left.name));
+        QCursor::setPos(view.mapToGlobal(QPoint(1150, 250)));
+        QCOMPARE(manager.focusedOutput(), left.name);
+        QCOMPARE(manager.pointerOutput(), right.name);
+        const auto dispatch = [&](const char *name) {
+            return QMetaObject::invokeMethod(view.rootObject(), "dispatchShellCommand",
+                                             Q_ARG(QVariant, QVariant(name)), Q_ARG(QVariant, 0));
+        };
+        auto *browser = view.rootObject()->findChild<QObject *>("application-browser");
+        QVERIFY(browser);
+        QTest::keyClick(&view, Qt::Key_D, Qt::AltModifier);
+        QTRY_VERIFY(browser->property("opened").toBool());
+        QCOMPARE(browser->property("x").toReal(), 990.0);
+        QCOMPARE(browser->property("y").toReal(), 175.0);
+        QCursor::setPos(view.mapToGlobal(QPoint(300, 250)));
+        QCOMPARE(browser->property("x").toReal(), 990.0); // Pointer motion leaves the open dialog in place.
+        QTest::keyClick(&view, Qt::Key_Escape);
+        QTRY_VERIFY(!manager.shellModal());
+        QVERIFY(dispatch("applications"));
+        QTRY_VERIFY(browser->property("opened").toBool());
+        QCOMPARE(browser->property("x").toReal(), 140.0);
+        QTest::keyClick(&view, Qt::Key_Escape);
+        QTRY_VERIFY(!manager.shellModal());
+
+        QCursor::setPos(view.mapToGlobal(QPoint(1150, 250)));
+        QVERIFY(dispatch("launcher"));
+        const auto *launcher = visualItem(view.contentItem(), "launcher-window");
+        QVERIFY(launcher && launcher->isVisible());
+        QVERIFY(right.logical.contains(launcher->position().toPoint()));
+        QCursor::setPos(view.mapToGlobal(QPoint(250, 250)));
+        QVERIFY(dispatch("launcher"));
+        QVERIFY(left.logical.contains(launcher->position().toPoint()));
+        QCOMPARE(manager.primaryDisplayRect(), left.logical);
+    }
+    void rescuedWindowsReturnWithTheirMonitorUnlessMoved()
+    {
+        using namespace frankenstein::policy;
+        QTemporaryDir root;
+        QQuickView view;
+        view.resize(1800, 760);
+        NativeManager manager(nullptr, &view, root.path(), root.filePath("profile"), {});
+        const DisplayOutput left{"eDP-1", {0, 0, 900, 760}};
+        const DisplayOutput right{"DP-3", {900, 100, 900, 660}, 1, "normal", QString(32, 'a')};
+        manager.setDisplayLayout(*DisplayLayout::create({left, right}, left.name, DisplayLayout::Mode::Extend));
+        const ApplicationId app{manager.m_state.last_application_id + 1};
+        manager.dispatch(RegisterApplication{app});
+        const auto add = [&](QPoint at) {
+            auto *window = new ManagedWindow(&manager);
+            window->identity = WindowId{manager.m_state.last_window_id + 1};
+            manager.m_windows.append(window);
+            manager.dispatch(RegisterWindow{window->identity, app, {{at.x(), at.y()}, {320, 220}}, true});
+            return window;
+        };
+        auto *restore = add({1000, 180});
+        auto *keep = add({1110, 230});
+        const auto position = [](const ManagedWindow *w) { return QPoint(w->x(), w->y()); };
+        manager.showWorkspaceOn(left.name, 2);
+        manager.setDisplayLayout(*DisplayLayout::create({left}, left.name, DisplayLayout::Mode::Extend));
+        QVERIFY(left.logical.contains(position(restore)));
+        QVERIFY(left.logical.contains(position(keep)));
+        manager.moveWindow(keep->id(), 230, 320);
+        QCOMPARE(position(keep), QPoint(230, 320));
+        auto different = right;
+        different.edid = QString(32, 'b');
+        const auto waiting = position(restore);
+        manager.setDisplayLayout(*DisplayLayout::create({left, different}, left.name, DisplayLayout::Mode::Extend));
+        QCOMPARE(position(restore), waiting); // Another display on the original port.
+        auto returned = right;
+        returned.name = "DP-4";
+        returned.logical.translate(0, 20);
+        manager.setDisplayLayout(*DisplayLayout::create({left, returned}, left.name, DisplayLayout::Mode::Extend));
+        QCOMPARE(position(restore), QPoint(1000, 200));
+        QCOMPARE(position(keep), QPoint(230, 320));
+        QVERIFY(restore->shown());
+        QCOMPARE(manager.monitorContext("DP-4").value("applications").toList().size(), 1);
+    }
+    void eachMonitorHasAnAppleMenuAndOwnFinderFocus()
+    {
+        QTemporaryDir root;
+        QQuickView view;
+        view.setResizeMode(QQuickView::SizeRootObjectToView);
+        view.resize(1700, 760);
+        NativeManager manager(nullptr, &view, root.path(), root.filePath("profile"), {});
+        view.rootContext()->setContextProperty("manager", &manager);
+        view.setSource(QUrl("qrc:/desktop/src/desktop/Desktop.qml"));
+        QVERIFY(view.status() != QQuickView::Error);
+        const auto clearView = qScopeGuard([&] { view.setSource({}); });
+        view.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&view));
+
+        const QVector<DisplayOutput> outputs{{"Left", {0, 0, 900, 760}, 1, "normal"},
+                                             {"Right", {900, 100, 800, 660}, 1, "normal"}};
+        manager.setDisplayLayout(*DisplayLayout::create(outputs, "Left", DisplayLayout::Mode::Extend));
+        auto *left = visualItem(view.contentItem(), "desktop-menu-bar");
+        auto *right = visualItem(view.contentItem(), "desktop-menu-bar-Right");
+        QVERIFY(left && right);
+        QCOMPARE(right->position(), QPointF(900, 100));
+        QCOMPARE(right->width(), 800.0);
+        auto *popup = visualItem(view.contentItem(), "desktop-menu-popup");
+        QVERIFY(popup);
+        QTest::mouseClick(&view, Qt::LeftButton, {}, QPoint(920, 108));
+        QTRY_VERIFY(popup->isVisible());
+        QCOMPARE(popup->y(), 119.0);
+        QVERIFY(popup->x() >= 900);
+        QVERIFY(popup->x() + popup->width() <= 1700);
+        const auto *about = visualItem(popup, "desktop-command-about");
+        QVERIFY(about && about->isVisible());
+        QTest::mouseClick(&view, Qt::LeftButton, {}, QPoint(450, 310)); // First click dismisses.
+        QTRY_VERIFY(!popup->isVisible());
+
+        // Feed real window-manager events without starting a nested Wayland server.
+        using namespace frankenstein::policy;
+        const ApplicationId shared{manager.m_state.last_application_id + 1};
+        const ApplicationId terminal{shared.value + 1};
+        manager.m_applicationNames[shared.value] = "Browser";
+        manager.m_applicationNames[terminal.value] = "Terminal";
+        manager.dispatch(RegisterApplication{shared});
+        manager.dispatch(RegisterApplication{terminal});
+        const WindowId leftBrowser{manager.m_state.last_window_id + 1};
+        const WindowId rightBrowser{leftBrowser.value + 1};
+        const WindowId rightTerminal{rightBrowser.value + 1};
+        manager.dispatch(RegisterWindow{leftBrowser, shared, {{110, 140}, {330, 220}}, true});
+        manager.dispatch(RegisterWindow{rightBrowser, shared, {{1010, 160}, {330, 220}}, true});
+        manager.dispatch(RegisterWindow{rightTerminal, terminal, {{1130, 180}, {330, 220}}, true});
+        const auto selected = [&](const char *name) { return manager.monitorContext(name).value("window").toULongLong(); };
+        const auto apps = [&](const char *name) {
+            QStringList labels;
+            for (const auto &app : manager.monitorContext(name).value("applications").toList())
+                labels << app.toMap().value("name").toString();
+            labels.sort();
+            return labels;
+        };
+        QCOMPARE(apps("Left"), (QStringList{"Browser"}));
+        QCOMPARE(apps("Right"), (QStringList{"Browser", "Terminal"}));
+        manager.activate(rightTerminal.value);
+        manager.activateMonitorApplication("Left", shared.value);
+        QCOMPARE(manager.activeWindowId(), leftBrowser.value);
+        QCOMPARE(selected("Right"), rightTerminal.value);
+
+        QTest::mouseClick(&view, Qt::LeftButton, {}, QPoint(450, 420));
+        QCOMPARE(manager.focusedOutput(), QString("Left"));
+        QCOMPARE(selected("Left"), qulonglong(0));
+        QCOMPARE(selected("Right"), rightTerminal.value);
+        QCOMPARE(left->property("entries").toList()[1].toMap().value("kind").toString(), QString("desktop-file"));
+        QCOMPARE(right->property("entries").toList()[1].toMap().value("kind").toString(), QString("app-file"));
+        QVERIFY(QMetaObject::invokeMethod(view.rootObject(), "switchApplication", Q_ARG(QVariant, 1)));
+        QCOMPARE(manager.activeWindowId(), leftBrowser.value);
+
+        QTest::mouseClick(&view, Qt::LeftButton, {}, QPoint(1300, 360));
+        QCOMPARE(manager.focusedOutput(), QString("Right"));
+        QCOMPARE(selected("Right"), qulonglong(0));
+        QCOMPARE(selected("Left"), leftBrowser.value);
+        const auto *rightSwitcher = visualItem(right, "application-menu-area");
+        QVERIFY(rightSwitcher);
+        QTest::mouseClick(&view, Qt::LeftButton, {},
+                          rightSwitcher->mapToScene(rightSwitcher->boundingRect().center()).toPoint());
+        QTRY_VERIFY(popup->isVisible());
+        view.grabWindow(); // Lay out the rebuilt popup rows before translating the test click.
+        const auto *browserRow = visualItem(popup, "menu-glyph-Browser");
+        QVERIFY(browserRow);
+        QTest::mouseClick(&view, Qt::LeftButton, {},
+                          browserRow->mapToScene(browserRow->boundingRect().center()).toPoint());
+        QTRY_COMPARE(manager.activeWindowId(), rightBrowser.value);
+        QTRY_VERIFY(!popup->isVisible());
+
+        // Open the browser's File menu on the left while the right browser has focus.
+        QTest::mouseClick(&view, Qt::LeftButton, {}, QPoint(48, 8));
+        QTRY_VERIFY(popup->isVisible());
+        QCOMPARE(manager.activeWindowId(), leftBrowser.value);
+        manager.dispatch(SetPosition{leftBrowser, {1210, 300}});
+        QTRY_VERIFY(!popup->isVisible());
+        QVERIFY(apps("Left").isEmpty());
+        QCOMPARE(apps("Right"), (QStringList{"Browser", "Terminal"}));
+        manager.activate(rightBrowser.value);
+        manager.activate(rightTerminal.value);
+        manager.activateMonitorApplication("Left", shared.value);
+        QCOMPARE(manager.activeWindowId(), rightTerminal.value); // No remote fallback from a stale list.
+        manager.activateMonitorApplication("Right", shared.value);
+        QCOMPARE(manager.activeWindowId(), rightBrowser.value); // MRU among the local browsers.
+
+        manager.setDisplayLayout(*DisplayLayout::create(outputs, "Right", DisplayLayout::Mode::Extend));
+        QTRY_COMPARE(visualItem(view.contentItem(), "desktop-menu-bar")->position(), QPointF(900, 100));
+        QVERIFY(visualItem(view.contentItem(), "desktop-menu-bar-Left"));
+        QCOMPARE(selected("Right"), rightBrowser.value);
+        QTest::mouseClick(&view, Qt::LeftButton, {}, QPoint(920, 108));
+        QTRY_VERIFY(popup->isVisible());
+        manager.setDisplayLayout(*DisplayLayout::create(outputs, "Right", DisplayLayout::Mode::Mirror));
+        QTRY_VERIFY(!popup->isVisible());
+        QVERIFY(!manager.menuOpen());
+        QTRY_VERIFY(!visualItem(view.contentItem(), "desktop-menu-bar-Left"));
+        QCOMPARE(visualItem(view.contentItem(), "desktop-menu-bar")->position(), QPointF(0, 0));
+        manager.setDisplayLayout(DisplayLayout::single(view.size()));
+        QTRY_VERIFY(!visualItem(view.contentItem(), "desktop-menu-bar-Left"));
+        QVERIFY(visualItem(view.contentItem(), "desktop-menu-bar"));
     }
     void eachMonitorHasItsOwnDesktopPictureNeverOneSpreadAcrossThem()
     {

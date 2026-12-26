@@ -13,13 +13,15 @@ Item {
     // [{id, name, label, icon, active, hidden}] in menu order; label adds where its windows wait, "Steam (2)".
     property var applications: []
     signal chosen(var id)
-    readonly property rect screenRect: sessionManager.primaryDisplayRect
+    property rect screenRect: sessionManager.primaryDisplayRect
+    property var placement: settings.switcher
+    signal placementRequested(bool shown, int x, int y)
     readonly property int rowHeight: 24
     width: 158; height: 20 + Math.max(1, applications.length) * rowHeight
-    visible: settings.switcher.visible
+    visible: placement.visible
     // Kept on the screen, even when the screen got smaller.
-    x: screenRect.x + Math.max(0, Math.min(settings.switcher.x, screenRect.width - width))
-    y: screenRect.y + Math.max(sessionManager.menuBarHeight, Math.min(settings.switcher.y, screenRect.height - height))
+    x: screenRect.x + Math.max(0, Math.min(placement.x, screenRect.width - width))
+    y: screenRect.y + Math.max(sessionManager.menuBarHeight, Math.min(placement.y, screenRect.height - height))
     Rectangle { z: -1; x: 1; y: 1; width: parent.width; height: parent.height; color: "black" }
     Rectangle {
         anchors.fill: parent; color: "#ccc"; border.color: "black"
@@ -66,12 +68,12 @@ Item {
             }
             onReleased: {
                 switcher.sessionManager.finishShellWindowMove(switcher)
-                switcher.settings.setSwitcher(true, Math.max(0, Math.round(switcher.x - switcher.screenRect.x)),
+                switcher.placementRequested(true, Math.max(0, Math.round(switcher.x - switcher.screenRect.x)),
                                              Math.max(0, Math.round(switcher.y - switcher.screenRect.y)))
                 switcher.x = Qt.binding(function() { return switcher.screenRect.x + Math.max(0,
-                    Math.min(switcher.settings.switcher.x, switcher.screenRect.width-switcher.width)) })
+                    Math.min(switcher.placement.x, switcher.screenRect.width-switcher.width)) })
                 switcher.y = Qt.binding(function() { return switcher.screenRect.y + Math.max(switcher.sessionManager.menuBarHeight,
-                    Math.min(switcher.settings.switcher.y, switcher.screenRect.height-switcher.height)) })
+                    Math.min(switcher.placement.y, switcher.screenRect.height-switcher.height)) })
             }
             onCanceled: switcher.sessionManager.finishShellWindowMove(switcher, false)
         }
@@ -83,7 +85,7 @@ Item {
             Rectangle { x: 1; y: 1; width: 1; height: 7; color: closeMouse.pressed ? "#666" : "white" }
             MouseArea {
                 id: closeMouse; anchors.fill: parent
-                onClicked: switcher.settings.setSwitcher(false, switcher.settings.switcher.x, switcher.settings.switcher.y)
+                onClicked: switcher.placementRequested(false, switcher.placement.x, switcher.placement.y)
             }
         }
     }

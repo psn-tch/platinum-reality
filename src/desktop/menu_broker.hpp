@@ -32,7 +32,7 @@ class MenuBroker final : public QObject
     Q_PROPERTY(bool busy READ busy NOTIFY busyChanged)
     Q_PROPERTY(bool interactionBlocked READ interactionBlocked NOTIFY changed)
   public:
-    explicit MenuBroker(bool connectBus, QObject *parent = nullptr);
+    explicit MenuBroker(bool connectBus, QObject *parent = nullptr, bool registerService = true);
     ~MenuBroker() override;
     QVariantList menus() const
     {

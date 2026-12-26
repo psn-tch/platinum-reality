@@ -23,6 +23,17 @@ def inventory():
 
 
 class DisplaySnapshotTests(unittest.TestCase):
+    def test_snapshot_carries_optional_monitor_identity_across_a_port_change(self):
+        outputs = inventory()
+        fingerprint = 'a' * 32
+        known = lambda name: fingerprint if name in ('DP-11', 'DP-14') else None
+        for connector in ('DP-11', 'DP-14'):
+            outputs[1]['name'] = connector
+            description = session.describe_displays(outputs, connector, known)
+            selected = next(o for o in description['outputs'] if o['name'] == connector)
+            self.assertEqual(selected['edid'], fingerprint)
+            self.assertNotIn('edid', next(o for o in description['outputs'] if o['name'] != connector))
+
     def test_explicit_extend_enables_the_panel_kde_had_disabled_without_overlap(self):
         outputs = inventory()
         outputs[0]['name'] = 'DP-3'

@@ -49,9 +49,12 @@ std::optional<DisplaySnapshot> parseDisplaySnapshot(const QByteArray &bytes, QSt
         }
         if(!output.value("name").isString() || !output.value("transform").isString() || !output.value("scale").isDouble())
             return reject("Missing display identity, scale or rotation.");
+        const auto edid = output.value("edid");
+        if (!edid.isUndefined() && (!edid.isString() || !sessionId.match(edid.toString()).hasMatch()))
+            return reject("Invalid display EDID identity.");
         outputs.append({output.value("name").toString(),
                         QRect(coordinates[0],coordinates[1],coordinates[2],coordinates[3]),
-                        output.value("scale").toDouble(),output.value("transform").toString()});
+                        output.value("scale").toDouble(),output.value("transform").toString(),edid.toString()});
     }
     QSize canvas;
     if(root.contains("canvas")) {

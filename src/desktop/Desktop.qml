@@ -51,17 +51,93 @@ Rectangle {
     // Clicking the clock shows the date for a few seconds, as in Mac OS 9.
     property bool clockShowsDate:false
     Timer {id:clockDate;interval:4000;onTriggered:desktop.clockShowsDate=false}
-    property var broker: manager.menuBroker
+    readonly property bool multipleMenuBars: menuOutputs.length > 1
+    readonly property var menuOutputs: {
+        const outputs=manager.displayOutputs
+        if(!manager.mirroredDisplays && outputs.length)return outputs
+        const area=manager.primaryDisplayRect
+        return [{name:outputs.find(function(o){return o.primary})?.name || "",primary:true,
+                 x:area.x,y:area.y,width:area.width,height:area.height}]
+    }
+    property int monitorRevision: 0
+    property int menuBarRevision: 0
+    property string menuOutput: ""
+    property var trackedMenuContext: null
+    property string trackedBarKind: ""
+    property var shellSelections: ({})
+    property var switcherPositions: ({})
+    onMultipleMenuBarsChanged: {
+        initializeSwitcherPositions()
+    }
+    function initializeSwitcherPositions() {
+        if(!multipleMenuBars || !appearance)return
+        const primary=menuOutputs.find(function(o){return o.primary})
+        if(primary && switcherPositions[primary.name]===undefined)
+            switcherPositions=Object.assign({},switcherPositions,{[primary.name]:appearance.switcher})
+    }
+    readonly property var menuBar: barFor(menuOutput)
+    readonly property var menuArea: menuBar ? menuBar.output : manager.primaryDisplayRect
+    readonly property var menuContext: contextFor(menuOutput)
+    property var broker: menuContext.broker || manager.menuBroker
+    function contextFor(output) {
+        const revision = monitorRevision // A native window/focus/topology change invalidates this lookup.
+        return multipleMenuBars && output ? manager.monitorContext(output)
+            : {desktop:manager.desktopActive,window:manager.activeWindowId,broker:manager.menuBroker}
+    }
+    function barFor(output) {
+        const revision=menuBarRevision
+        let primary=null
+        for(let i=0;i<menuBars.count;++i) {
+            const bar=menuBars.itemAt(i)
+            if(!bar)continue
+            if(bar.output.name===output)return bar
+            if(bar.output.primary)primary=bar
+        }
+        return primary
+    }
+    function placementForOutput(output) {
+        const screen=menuOutputs.find(function(o){return o.name===output})
+        return screen ? Qt.rect(screen.x,screen.y,screen.width,screen.height) : manager.primaryDisplayRect
+    }
+    function browseApplications(document) {
+        if(applicationBrowser.visible || manager.shellModal)return
+        applicationBrowser.placementOutput=document ? "" : manager.pointerOutput()
+        applicationBrowser.browse(document)
+    }
+    function shellForOutput(output,context) {
+        if(!multipleMenuBars || !output)return currentShellWindow()
+        const shell=shellSelections[output]
+        return context.desktop && shell && shell.visible && (!shell.workspaceMember ||
+            (shell.workspaceMember.screen===output && !shell.workspaceMember.away)) ? shell : null
+    }
+    function selectDesktopAt(x,y) {
+        if(!manager.activateDesktopAt(Math.round(x),Math.round(y)))return false
+        if(multipleMenuBars) {
+            const output=manager.outputAt(Math.round(x),Math.round(y))
+            shellSelections=Object.assign({},shellSelections,{[output]:null})
+            forceActiveFocus()
+        }
+        return true
+    }
+    function switcherState(output) {
+        return multipleMenuBars ? switcherPositions[output] || {visible:false,x:0,y:0} : appearance.switcher
+    }
+    function saveSwitcher(output,shown,x,y) {
+        const bar=barFor(output)
+        if(!multipleMenuBars || (bar && bar.output.primary))appearance.setSwitcher(shown,x,y)
+        if(multipleMenuBars)switcherPositions=Object.assign({},switcherPositions,{[output]:{visible:shown,x:x,y:y}})
+    }
     property var exportPopup: null
     property int exportedRoot: -1
+    property double exportedGeneration: -1
     property var desktopFiles: manager.desktopItems
     property var appearance: manager.appearance
     // General Controls ▸ Menu Bar Size (Lily Hewitt, 2026-11-09): the bar, its menus and the Control
     // Strip keep their measured 9.2.2 layout and are enlarged together, 100-150 percent.
     readonly property real barScale: (appearance.general.barSize || 100) / 100
-    readonly property real barRight: menuBar.x + menuBar.width * barScale
+    readonly property real barRight: menuArea.x + menuArea.width
     // A menu's top edge overlaps the bar's black lower border, as in 9.2.2.
-    readonly property real barBottom: menuBar.y + (menuBar.height - 1) * barScale
+    readonly property real barBottom: menuArea.y + 19 * barScale
     // Mac OS 9 highlights menu titles and items with the Appearance accent: blue-violet by
     // default, or the graphite variation (sampled from 9.2 captures; historical review F01/F10).
     readonly property color menuAccent: desktop.appearance.accent==="blue" ? "#333399" : desktop.appearance.accentColor
@@ -127,21 +203,30 @@ Rectangle {
         else if(fileIndex>0)roots.unshift(roots.splice(fileIndex,1)[0])
         return roots
     }
-    function makeBarEntries() {
+    function makeBarEntries() { return barEntriesFor(menuOutput,menuContext) }
+    function barEntriesFor(output,context) {
         let roots
-        if(manager.desktopActive) {
+        if(context.desktop) {
             // Sherlock adds its Find menu after Edit, as 9.2.2's (its Channels menu had only the Internet ones).
-            roots=currentShellWindow() ? [{label:"File",kind:"app-file"},{label:"Edit",kind:"desktop-edit"}]
-                .concat(sherlockWindow.visible && sherlockWindow.front ? [{label:"Find",kind:"sherlock-find"}] : [])
+            const shell=shellForOutput(output,context)
+            roots=shell ? [{label:"File",kind:"app-file"},{label:"Edit",kind:"desktop-edit"}]
+                .concat(shell===sherlockWindow ? [{label:"Find",kind:"sherlock-find"}] : [])
                 .concat([{label:"Window",kind:"window"},{label:"Help",kind:"help"}]) :
                 [{label:"File",kind:"desktop-file"},{label:"Edit",kind:"desktop-edit"},{label:"View",kind:"desktop-view"},
                  {label:"Window",kind:"window"},{label:"Special",kind:"special"},{label:"Help",kind:"help"}]
         } else {
-            roots=applicationMenuRoots(broker.menus,broker.interactionBlocked)
+            roots=applicationMenuRoots((context.broker || manager.menuBroker).menus,(context.broker || manager.menuBroker).interactionBlocked)
         }
         return [{label:"◆",kind:"apple"}].concat(roots)
     }
     property var barEntries: makeBarEntries()
+    onBarEntriesChanged: if(openMenu>=0 && trackedBarKind)Qt.callLater(reconcileMenuTitles)
+    function reconcileMenuTitles() {
+        if(openMenu<0)return
+        if(trackedBarKind==="application")openMenu=barEntries.length
+        else if(trackedBarKind==="keyboard")openMenu=barEntries.length+1
+        else if(trackedBarKind && exportedRoot<0 && barEntries[openMenu]?.kind!==trackedBarKind)closeMenu()
+    }
     function updateDesktopSize(){if(desktopFiles)desktopFiles.setViewport(width,height)}
     function isDesktopDropPoint(px, py) {
         if(!desktopFiles.acceptsPoint(px,py) || manager.shellModal || manager.menuOpen)return false
@@ -158,7 +243,7 @@ Rectangle {
     }
     function showDesktopContext(px, py, selected) {
         closeMenu()
-        if(manager.shellModal || !manager.activateDesktop())return
+        if(manager.shellModal || !selectDesktopAt(px,py))return
         if(!selected)desktopFiles.clearSelection()
         let ready=!desktopFiles.busy
         let entries=selected ? [
@@ -204,7 +289,16 @@ Rectangle {
         nameField.text=operation==="rename"?target.name:"untitled folder"
         nameDialog.open()
     }
-    function dispatchShellCommand(action, applicationId) {
+    function dispatchShellCommand(action, applicationId) { dispatchBarCommand(action,applicationId,"",null) }
+    function dispatchBarCommand(action, applicationId, output, expected) {
+        if(output && multipleMenuBars) {
+            const context=contextFor(output)
+            if(!context.applications)return
+            if(expected && !sameMenuTarget(output,expected)) { closeMenu(); return }
+            if(action==="app") { closeMenu();activateListedApplication(applicationId,output);return }
+            if(action==="hide" || action==="hide-others") { closeMenu();manager.hideMonitorApplication(output,action==="hide-others");return }
+            if(action==="window") { closeMenu();manager.activateMonitorWindow(output,applicationId);return }
+        }
         // Closing the menu destroys its delegates; finish in the root's scope.
         closeMenu()
         if(action==="hide")manager.hideApplication()
@@ -248,7 +342,7 @@ Rectangle {
         else if(action==="snapshot")manager.launchSnapshot()
         else if(action==="app-store")manager.launchAppStore()
         else if(action==="screenshot")takeScreenshot()
-        else if(action==="applications")applicationBrowser.browse("")
+        else if(action==="applications")browseApplications("")
         else if(action==="appearance")appearanceDialog.edit()
         else if(action==="desktop-picture")desktopPictureDialog.edit()
         else if(action==="monitors")monitorsPanel.edit()
@@ -288,7 +382,7 @@ Rectangle {
         else if(action==="clear-recent-documents")manager.clearRecentDocuments()
         else if(action==="open-favorite"){if(manager.favorites().some(function(f){return f.target===applicationId && f.folder}))manager.launchFinder(applicationId);else manager.requestOpenDocument(applicationId)}
         else if(action==="add-to-favorites")manager.addFavorites(desktopFiles.selectedPaths())
-        else if(action==="launcher")launcherWindow.open()
+        else if(action==="launcher")launcherWindow.openOnOutput(manager.pointerOutput())
         else if(action==="add-to-launcher")manager.addToLauncher(desktopFiles.selectedPaths())
         else if(action==="launcher-items")manager.launchFinder(manager.launcherFolder())
         else if(action==="system-profiler")systemProfilerWindow.open()
@@ -449,7 +543,8 @@ Rectangle {
             const member=w.item.workspaceMember
             return {id:"shell:"+w.action,name:w.name,icon:manager.applicationIcon("shell:"+w.action),hidden:false,attention:false,shell:true,
                     active:manager.desktopActive && Boolean(w.item.front),
-                    workspaces:member && member.workspace>0 ? [member.workspace] : [],onShownWorkspace:!member || !member.away}})
+                    screen:member && member.screen ? member.screen : manager.screenAt(Qt.rect(w.item.x,w.item.y,w.item.width,w.item.height)),
+                    item:w.item,workspaces:member && member.workspace>0 ? [member.workspace] : [],onShownWorkspace:!member || !member.away}})
     }
     // Restart Desktop after an update (Software Update): the open applications and the desktop's own
     // windows close as at Log Out and open again in a new desktop, without Log In.
@@ -460,11 +555,15 @@ Rectangle {
     Connections {target:manager;function onReopenShellWindows(actions){
         for(const action of actions)desktop.dispatchShellCommand(action,0)
     }}
-    function applicationsByName() {
-        const shell=openShellApplications()
+    function applicationsByName() { return applicationsFor("",contextFor("")) }
+    function applicationsFor(output, context = contextFor(output)) {
+        const scoped=multipleMenuBars && output
+        const selected=scoped ? shellForOutput(output,context) : null
+        const shell=openShellApplications().filter(function(w){return !scoped || w.screen===output})
+            .map(function(w){return scoped ? Object.assign({},w,{active:w.item===selected}) : w})
         // Finder is active only while no built-in window is in front.
         // The password box's agent is listed only while its box is in front (manager.applications' agent).
-        const apps=manager.applications.filter(function(a){return !a.agent || a.active}).map(function(a){
+        const apps=(scoped ? context.applications || [] : manager.applications).filter(function(a){return !a.agent || a.active}).map(function(a){
             return a.name==="Finder" && shell.some(function(w){return w.active}) ? Object.assign({},a,{active:false}) : a})
         return apps.concat(shell).sort(function(a,b){
             return String(a.name).localeCompare(String(b.name),undefined,{sensitivity:"base"}) || String(a.id).localeCompare(String(b.id))})
@@ -476,17 +575,22 @@ Rectangle {
         const numbers=application.workspaces||[]
         return numbers.length ? application.name+" ("+numbers.join(", ")+")" : application.name
     }
-    function activateListedApplication(id) {
-        if(String(id).startsWith("shell:"))dispatchShellCommand(String(id).slice(6),0)
+    function activateListedApplication(id,output = "") {
+        if(String(id).startsWith("shell:")) {
+            if(output && !applicationsFor(output).some(function(a){return a.id===id}))return
+            if(id==="shell:launcher")launcherWindow.open()
+            else dispatchShellCommand(String(id).slice(6),0)
+        } else if(multipleMenuBars && output)manager.activateMonitorApplication(output,id)
         else manager.activateApplication(id)
     }
     function switchApplication(step) {
-        let apps=applicationsByName()
-        if(apps.length<2)return
+        const output=multipleMenuBars ? manager.focusedOutput() : ""
+        let apps=applicationsFor(output)
         let current=apps.findIndex(function(a){return a.active})
-        let next=apps[((current<0?0:current)+step+apps.length)%apps.length]
+        if(!apps.length || (apps.length===1 && (current===0 || !multipleMenuBars)))return
+        let next=apps[(current<0 && multipleMenuBars ? (step>0 ? 0 : apps.length-1) : (Math.max(0,current)+step+apps.length)%apps.length)]
         closeMenu()
-        activateListedApplication(next.id)
+        activateListedApplication(next.id,output)
     }
     // Workspaces, as in Sway/i3 (Lily Hewitt, 2026-11-12; docs/modern-conveniences.md): Command-1…9
     // show one on the current screen, Command-Control-1…9 move the front window there, and
@@ -538,10 +642,10 @@ Rectangle {
         if(index===keyboardMenuIndex)return keyboardLayouts.map(function(id){
             return {text:manager.input.layoutName(id),name:"keyboard-layout-"+id,action:"keyboard-layout",id:id,checked:id===manager.input.keyboard.layout}})
         if(index===barEntries.length)return [
-            {text:"Hide "+manager.activeApplication,action:"hide",enabled:manager.applications.some(function(a){return !a.active && !a.hidden})},
+            {text:"Hide "+(applicationsFor(menuOutput,menuContext).find(function(a){return a.active})?.name || "Finder"),action:"hide",enabled:manager.applications.some(function(a){return !a.active && !a.hidden})},
             {text:"Hide Others",action:"hide-others",enabled:manager.applications.some(function(a){return !a.active && !a.hidden})},
             {text:"Show All",action:"show-all",enabled:manager.applications.some(function(a){return a.hidden})},
-            {separator:true,action:"separator"}].concat(desktop.applicationsByName().map(function(a){return {text:a.label,plainText:a.name,action:"app",id:a.id,icon:a.icon,checked:a.active,marked:a.attention && !a.active,glyph:a.name==="Finder"?"disk":"application"}}))
+            {separator:true,action:"separator"}].concat(desktop.applicationsFor(menuOutput,menuContext).map(function(a){return {text:a.label,plainText:a.name,action:"app",id:a.id,icon:a.icon,checked:a.active,marked:a.attention && !a.active,glyph:a.name==="Finder"?"disk":"application"}}))
         if(index===0){
             // Every item but About This Computer has its icon, as in 9.2.2: applications their own,
             // folders a folder, each control panel its own (imported when there is one).
@@ -679,7 +783,8 @@ Rectangle {
             {text:"Show Clipboard",action:"show-clipboard",name:"show-clipboard",enabled:Boolean(manager.clipboard)}]
         if(kind==="desktop-view")return [{text:"Clean Up",action:"clean-up"}]
         if(kind==="window"){
-            let windows=manager.windowMenu().map(function(w){return {text:w.title,action:"window",id:w.id,checked:w.active}})
+            let windows=manager.windowMenu().filter(function(w){return !menuOutput || w.output===menuOutput})
+                .map(function(w){return {text:w.title,action:"window",id:w.id,checked:w.active}})
             return windows.length?windows:[{text:"No Open Windows",action:"none",enabled:false}]
         }
         // As in 9.2.2 (Eject and Erase Disk aside): Sleep, Restart and Shut Down only in a whole session.
@@ -1041,17 +1146,16 @@ Rectangle {
     }
     onWidthChanged:updateDesktopSize()
     onHeightChanged:updateDesktopSize()
-    Component.onCompleted:{updateDesktopSize();if(manager.desktopActive)forceActiveFocus()}
+    Component.onCompleted:{initializeSwitcherPositions();updateDesktopSize();if(manager.desktopActive)forceActiveFocus()}
     function menuX(index) {
-        let entry=barItems.itemAt(index)
-        return entry ? entry.mapToItem(desktop,0,0).x : 8
+        return menuBar ? menuBar.entryX(index) : menuArea.x+8
     }
     // The Appearance sound track (InterfaceSounds); silent unless the user imported one.
     function interfaceSound(tag) { if(manager.interfaceSounds)manager.interfaceSounds.play(tag) }
     function closeMenu(endTracking = true, sound = "mnuc") {
         let previous=exportPopup
         if(sound!=="" && (openMenu>=0 || previous))interfaceSound(sound)
-        exportPopup=null;openMenu=-1;exportedRoot=-1;openSubmenu=-1;stripModule=""
+        exportPopup=null;openMenu=-1;exportedRoot=-1;exportedGeneration=-1;openSubmenu=-1;stripModule="";trackedMenuContext=null;trackedBarKind="";menuOutput=""
         menuKeyboardMode=false;menuSelection=-1;submenuSelection=-1;navigatingSubmenu=false
         if(previous){previous.close();previous.destroy()}
         if(endTracking)manager.endMenu()
@@ -1066,10 +1170,11 @@ Rectangle {
             width=Math.max(width,Math.ceil(menuFontMetrics.advanceWidth(text || "")+menuFontMetrics.advanceWidth(key))+
                 (entry.glyph || entry.swatch ? 24 : 0)+44)
         }
-        return Math.min(manager.primaryDisplayRect.width,width)
+        return Math.min(menuArea.width/barScale,width)
     }
     function populate(menu, entries, generation, revision) {
         menu.width=desktop.shellMenuWidth(entries,true)
+        const owner=broker, output=menuOutput, expected=trackedMenuContext
         for (let entry of entries) {
             if (!entry.visible) continue
             if (entry.separator) {menu.addItem(separatorFactory.createObject(menu.contentItem));continue}
@@ -1079,7 +1184,12 @@ Rectangle {
             } else {
                 let item=itemFactory.createObject(menu.contentItem,{objectName:"menu-command-"+entry.id,text:entry.label,enabled:entry.enabled,checkable:entry.checkable,checked:entry.checked})
                 let identity=entry.id
-                item.triggered.connect(function(){broker.invoke(identity,generation,revision);desktop.closeMenu(true,"mnus")})
+                item.triggered.connect(function(){
+                    if(owner===desktop.broker && (!expected ||
+                        (manager.activeWindowId===expected.window && desktop.sameMenuTarget(output,expected))))
+                        owner.invoke(identity,generation,revision)
+                    desktop.closeMenu(true,"mnus")
+                })
                 menu.addItem(item)
             }
         }
@@ -1093,16 +1203,45 @@ Rectangle {
             else {let item=menu.takeItem(index);if(item)item.destroy()}
         }
     }
-    function showMenu(index) {
-        if(manager.shellModal || (index < barEntries.length && barEntries[index].enabled===false))return
+    function sameMenuTarget(output,expected) {
+        const context=contextFor(output)
+        return barFor(output)?.output.name===output && context.window===expected.window &&
+            shellForOutput(output,context)===expected.shell
+    }
+    function showMenu(index) { showMenuOn(index,menuOutput) }
+    function showMenuOn(index, output) {
+        const bar=barFor(output)
+        if(!bar || manager.shellModal)return
+        const scoped=multipleMenuBars ? bar.output.name : ""
+        const entries=bar.entries
+        if(index<entries.length && entries[index].enabled===false)return
+        if(openMenu===index && menuOutput===scoped){closeMenu();return}
+        closeMenu(false,"")
+        menuOutput=scoped
+        if(scoped && index>0 && index<entries.length) {
+            const context=contextFor(scoped)
+            const shell=shellForOutput(scoped,context)
+            if(context.window) {
+                if(!manager.activateMonitorWindow(scoped,context.window)){closeMenu();return}
+            } else if(shell)bringShellWindowForward(shell)
+            else if(!manager.activateDesktopOn(scoped)){closeMenu();return}
+            // Activating a client may end the old tracking token.
+            menuOutput=scoped
+            if(!sameMenuTarget(scoped,{window:context.window,shell:shell})){closeMenu();return}
+            trackedMenuContext={window:context.window,shell:shell}
+        }
+        if(manager.shellModal || (index < barEntries.length && barEntries[index].enabled===false)){closeMenu();return}
         if (openMenu === index) closeMenu()
         else {
-            closeMenu(false,"");manager.beginMenu();openMenu=index;interfaceSound("mnuo")
+            manager.beginMenu()
+            trackedBarKind=index===entries.length ? "application" : index===entries.length+1 ? "keyboard" : entries[index]?.kind || ""
+            openMenu=index
+            interfaceSound("mnuo")
             if(index < barEntries.length && barEntries[index].kind === "export") {
-                let entry=barEntries[index];exportedRoot=entry.id
+                let entry=barEntries[index];exportedRoot=entry.id;exportedGeneration=broker.generation
                 exportPopup=menuFactory.createObject(desktop,{rootMenu:true})
                 populate(exportPopup,entry.children,broker.generation,broker.revision)
-                exportPopup.popup(menuX(index),barBottom);broker.prepare(entry.id)
+                exportPopup.popup(Math.max(menuArea.x,Math.min(menuX(index),barRight-exportPopup.width*barScale)),barBottom);broker.prepare(entry.id)
             }
         }
     }
@@ -1111,7 +1250,13 @@ Rectangle {
         // A submenu's own row is made by the Menu: the same row as a command, or it took the
         // style's padding and sat left of the others (Lily Hewitt's Konsole Edit menu, 2026-11-09).
         delegate:itemFactory
-        onClosed:if(rootMenu && desktop.exportPopup===exportedMenu)desktop.closeMenu()
+        onClosed:if(rootMenu && desktop.exportPopup===exportedMenu){
+            // Qt may close its popup before delivering the MenuItem trigger.
+            // Keep the captured output and provider through that dispatch.
+            Qt.callLater(function(){
+                if(desktop.exportPopup===exportedMenu)desktop.closeMenu()
+            })
+        }
     }}
     Component {id:itemFactory;MenuItem {id:nativeItem;height:16
         contentItem:Text{text:nativeItem.text;textFormat:Text.PlainText;elide:Text.ElideRight;leftPadding:20;rightPadding:15;verticalAlignment:Text.AlignVCenter;font.family:desktop.appearance.fontFamily;font.bold:desktop.menuFontBold;font.pixelSize:12;color:!nativeItem.enabled?"#777":nativeItem.highlighted?"white":"black"}
@@ -1123,8 +1268,12 @@ Rectangle {
     Connections {target:broker;function onChanged(){
         // Provider roots can arrive/relabel while a fallback menu is open. Never
         // reinterpret that old index as a different menu's commands.
-        if(!manager.desktopActive && desktop.openMenu>0 && desktop.exportedRoot<0){desktop.closeMenu();return}
+        if(!desktop.menuContext.desktop && desktop.openMenu>0 && desktop.openMenu<desktop.barEntries.length && desktop.exportedRoot<0){desktop.closeMenu();return}
         if(desktop.exportPopup && desktop.exportedRoot>=0){
+            if((desktop.menuOutput && broker.generation!==desktop.exportedGeneration) ||
+               (desktop.trackedMenuContext && !desktop.sameMenuTarget(desktop.menuOutput,desktop.trackedMenuContext))){
+                desktop.closeMenu();return
+            }
             let entry=broker.menus.find(function(e){return e.id===desktop.exportedRoot})
             let index=desktop.barEntries.findIndex(function(e){return e.kind==="export" && e.id===desktop.exportedRoot})
             if(!entry || index<0){desktop.closeMenu();return}
@@ -1185,7 +1334,7 @@ Rectangle {
     }
     Shortcut {sequence:"F10";autoRepeat:false
         enabled:manager.desktopActive && !manager.shellModal && !manager.nativeDragging && !manager.windowMoveActive
-        onActivated:{desktop.showMenu(0);desktop.menuKeyboardMode=true}}
+        onActivated:{desktop.showMenuOn(0,manager.focusedOutput());desktop.menuKeyboardMode=true}}
     Shortcut {objectName:"fallback-close-window-shortcut";sequence:"Meta+W";autoRepeat:false
         enabled:!manager.shellModal && !manager.menuOpen && desktop.barEntries.some(function(m){return m.kind==="app-file"}) &&
                 (manager.desktopActive ? desktop.canCloseShellWindow() : manager.canCloseActiveWindow)
@@ -1204,7 +1353,7 @@ Rectangle {
     Shortcut {sequence:"Ctrl+Alt+Escape";autoRepeat:false;enabled:manager.pointerCaptured;onActivated:manager.releasePointerCapture()}
     // Super is Command (Lily Hewitt, D06); Command-D stays Duplicate, so Applications keeps Lily Hewitt's Alt+D.
     // The other Alt forms are their earlier explicit requests, kept as aliases.
-    Shortcut {sequence:"Alt+D";autoRepeat:false;enabled:!manager.shellModal && !manager.nativeDragging;onActivated:{desktop.closeMenu();applicationBrowser.browse("")}}
+    Shortcut {sequence:"Alt+D";autoRepeat:false;enabled:!manager.shellModal && !manager.nativeDragging;onActivated:{desktop.closeMenu();desktop.browseApplications("")}}
     Shortcut {sequences:["Meta+Q","Alt+Q"];autoRepeat:false;enabled:!manager.shellModal && !manager.menuOpen && !manager.nativeDragging;onActivated:manager.requestQuitActiveApplication()}
     Shortcut {sequences:["Meta+Shift+S","Alt+Shift+S"];autoRepeat:false;enabled:!manager.shellModal && !manager.nativeDragging;onActivated:desktop.takeScreenshot()}
     // Shift-3 and Shift-4 arrive as # and $ on most layouts.
@@ -1250,13 +1399,24 @@ Rectangle {
     Connections {
         target: manager
         function onErrorOccurred(message) { desktop.statusMessage = message }
-        function onOpenWithRequested(document) {applicationBrowser.browse(document)}
+        function onOpenWithRequested(document) {desktop.browseApplications(document)}
         function onControlPanelRequested(action) {desktop.dispatchShellCommand(action,0)}
         function onFocusDesktop() {
-            let w=desktop.frontShellWindow
+            let w=desktop.multipleMenuBars ? desktop.shellForOutput(manager.focusedOutput(),desktop.contextFor(manager.focusedOutput())) : desktop.frontShellWindow
             if(w && w.visible && w.front)w.forceActiveFocus();else desktop.forceActiveFocus()
         }
-        function onContextChanged() { if(!manager.menuOpen && (desktop.openMenu>=0 || desktop.exportPopup || desktop.stripModule!==""))desktop.closeMenu(false) }
+        function onContextChanged() {
+            desktop.monitorRevision++
+            if(desktop.openMenu>=0 && desktop.menuOutput && (!desktop.multipleMenuBars ||
+                desktop.barFor(desktop.menuOutput)?.output.name!==desktop.menuOutput ||
+                (desktop.trackedMenuContext && !desktop.sameMenuTarget(desktop.menuOutput,desktop.trackedMenuContext))))
+                desktop.closeMenu()
+            else if(!manager.menuOpen && (desktop.openMenu>=0 || desktop.exportPopup || desktop.stripModule!==""))desktop.closeMenu(false)
+        }
+        function onDisplayLayoutChanged() {
+            // menuOutput still names the old display when Extend drops to one screen.
+            if(desktop.openMenu>=0 && (desktop.menuOutput || desktop.multipleMenuBars))desktop.closeMenu()
+        }
     }
     // While a menu bar or Control Strip menu is open, a click anywhere else (a window included)
     // only closes it, as in Mac OS 9. Above windows; below the strip, the menu bar and menus.
@@ -1267,9 +1427,10 @@ Rectangle {
     }
     MouseArea { objectName:"desktopBackground";anchors.fill: parent; enabled:!manager.shellModal;acceptedButtons:Qt.LeftButton|Qt.RightButton
         onPressed:function(mouse){
-            if(desktop.isWindowPoint(mouse.x,mouse.y)){mouse.accepted=false;return}
+            if(!desktopFiles.acceptsPoint(Math.round(mouse.x),Math.round(mouse.y)) ||
+                desktop.isWindowPoint(mouse.x,mouse.y)){mouse.accepted=false;return}
             desktop.closeMenu()
-            if(!manager.activateDesktop()){mouse.accepted=false;return}
+            if(!desktop.selectDesktopAt(mouse.x,mouse.y)){mouse.accepted=false;return}
             if(mouse.button===Qt.RightButton){desktopFiles.clearSelection();desktop.showDesktopContext(mouse.x,mouse.y,false)}
             else if(!desktopFiles.beginSelection(Math.round(mouse.x),Math.round(mouse.y),Boolean(mouse.modifiers & (Qt.ShiftModifier|Qt.ControlModifier))))mouse.accepted=false
         }
@@ -1320,7 +1481,8 @@ Rectangle {
                 property bool moved:false
                 onPressed:function(mouse){
                     desktop.closeMenu()
-                    if(!manager.activateDesktop()){mouse.accepted=false;return}
+                    const at=mapToItem(desktop,mouse.x,mouse.y)
+                    if(!desktop.selectDesktopAt(at.x,at.y)){mouse.accepted=false;return}
                     if(mouse.button===Qt.RightButton){
                         if(!desktopEntry.isSelected)desktopFiles.select(desktopEntry.entryKey)
                         let point=mapToItem(desktop,mouse.x,mouse.y)
@@ -1339,7 +1501,7 @@ Rectangle {
                 }
                 onReleased:function(mouse){if(mouse.button!==Qt.LeftButton)return;if(moved){let p=mapToItem(desktop,mouse.x,mouse.y);manager.finishDesktopDrag(Math.round(p.x),Math.round(p.y),Boolean(mouse.modifiers & (Qt.AltModifier|Qt.ControlModifier)))}else desktopFiles.cancelDrag()}
                 onCanceled:desktopFiles.cancelDrag()
-                onDoubleClicked:if(manager.activateDesktop()){desktopFiles.select(desktopEntry.entryKey);desktopFiles.openSelected()}
+                onDoubleClicked:function(mouse){const at=mapToItem(desktop,mouse.x,mouse.y);if(desktop.selectDesktopAt(at.x,at.y)){desktopFiles.select(desktopEntry.entryKey);desktopFiles.openSelected()}}
             }
         }
     }
@@ -1563,9 +1725,31 @@ Rectangle {
             }
         }
     }
-    Rectangle {
-        id: menuBar; objectName: "desktop-menu-bar"; z: 10000
-        x:manager.primaryDisplayRect.x;y:manager.primaryDisplayRect.y;width:manager.primaryDisplayRect.width/desktop.barScale
+    Repeater {
+        id:menuBars
+        model:desktop.menuOutputs.length
+        onItemAdded:desktop.menuBarRevision++
+        onItemRemoved:desktop.menuBarRevision++
+        MonitorBar {
+            required property int index
+            output:desktop.menuOutputs[index]
+        }
+    }
+    component MonitorBar: Rectangle {
+        id: menuBar
+        required property var output
+        readonly property var context: desktop.contextFor(output.name)
+        readonly property var entries: desktop.multipleMenuBars ? desktop.barEntriesFor(output.name,context) : desktop.barEntries
+        readonly property int selectedMenu: desktop.menuBar===menuBar ? desktop.openMenu : -1
+        function entryX(index) {
+            const entry=barItems.itemAt(index)
+            return entry ? entry.mapToItem(desktop,0,0).x : x+8
+        }
+        function keyboardX(){return keyboardMenu.mapToItem(desktop,0,0).x}
+        objectName:output.primary ? "desktop-menu-bar" : "desktop-menu-bar-"+output.name
+        z:10000
+        visible:!desktop.multipleMenuBars || !context.fullscreen
+        x:output.x;y:output.y;width:output.width/desktop.barScale
         scale:desktop.barScale;transformOrigin:Item.TopLeft
         // Menus and the menu bar are #dddddd, as in 9.2.2 (Lily Hewitt chose to match it, 2026-10-22).
         height: 20; color: "#ddd";enabled:!manager.shellModal
@@ -1596,25 +1780,25 @@ Rectangle {
             x: 8; width:parent.width-8; height:parent.height
             Repeater {
                 id:barItems
-                model: desktop.barEntries
+                model: menuBar.entries
                 delegate: Rectangle {
                     required property var modelData; required property int index
                     // Bind positions directly: a Row briefly stacks freshly rebuilt titles at
                     // x=0 before polish, allowing their hover handlers to switch an open menu.
                     x: {
                         let offset=0
-                        for(let i=0;i<index;++i)offset+=desktop.barEntries[i].kind==="apple" ? 29
-                            : Math.ceil(menuFontMetrics.advanceWidth(desktop.barEntries[i].label))+14
+                        for(let i=0;i<index;++i)offset+=menuBar.entries[i].kind==="apple" ? 29
+                            : Math.ceil(menuFontMetrics.advanceWidth(menuBar.entries[i].label))+14
                         return offset
                     }
                     width: modelData.kind==="apple" ? 29 : Math.ceil(menuFontMetrics.advanceWidth(modelData.label))+14
-                    height:menuBar.height-1;color:desktop.openMenu===index?desktop.menuAccent:"transparent"
-                    Rectangle {visible:desktop.openMenu===index;x:0;y:0;width:parent.width;height:1;color:desktop.menuHighlightLight}
-                    Rectangle {visible:desktop.openMenu===index;x:0;y:parent.height-1;width:parent.width;height:1;color:desktop.menuHighlightDark}
+                    height:menuBar.height-1;color:menuBar.selectedMenu===index?desktop.menuAccent:"transparent"
+                    Rectangle {visible:menuBar.selectedMenu===index;x:0;y:0;width:parent.width;height:1;color:desktop.menuHighlightLight}
+                    Rectangle {visible:menuBar.selectedMenu===index;x:0;y:parent.height-1;width:parent.width;height:1;color:desktop.menuHighlightDark}
                     objectName: "bar-entry-"+index
-                    Text {id:label;x:6;y:Math.floor((menuBar.height-height)/2);visible:modelData.kind!=="apple" || emblem.status!==Image.Ready;text:modelData.label;textFormat:Text.PlainText;color:modelData.enabled===false?"#777":desktop.openMenu===index?"white":"black";font.family:desktop.appearance.fontFamily;font.bold:desktop.menuFontBold;font.pixelSize:12}
+                    Text {id:label;x:6;y:Math.floor((menuBar.height-height)/2);visible:modelData.kind!=="apple" || emblem.status!==Image.Ready;text:modelData.label;textFormat:Text.PlainText;color:modelData.enabled===false?"#777":menuBar.selectedMenu===index?"white":"black";font.family:desktop.appearance.fontFamily;font.bold:desktop.menuFontBold;font.pixelSize:12}
                     Image {id:emblem;objectName:modelData.kind==="apple"?"menu-emblem":"";x:Math.floor((parent.width-width)/2);y:2;width:16;height:16;visible:modelData.kind==="apple";source:modelData.kind==="apple"?desktop.appearance.menuEmblem:"";smooth:false;fillMode:Image.PreserveAspectFit}
-                    MouseArea{anchors.fill:parent;enabled:modelData.enabled!==false;hoverEnabled:true;onClicked:desktop.showMenu(index);onEntered:if(!desktop.menuKeyboardMode && desktop.openMenu>=0 && desktop.openMenu!==index)desktop.showMenu(index)}
+                    MouseArea{anchors.fill:parent;enabled:modelData.enabled!==false;hoverEnabled:true;onClicked:desktop.showMenuOn(index,menuBar.output.name);onEntered:if(!desktop.menuKeyboardMode && menuBar.selectedMenu>=0 && menuBar.selectedMenu!==index)desktop.showMenuOn(index,menuBar.output.name)}
                 }
             }
         }
@@ -1628,15 +1812,15 @@ Rectangle {
         Rectangle {
             id:keyboardMenu;objectName:"keyboard-menu";visible:desktop.keyboardMenuShown
             anchors.right:appDivider.left;anchors.rightMargin:2;width:keyboardTitle.implicitWidth+14;height:menuBar.height-1
-            color:desktop.openMenu===desktop.keyboardMenuIndex?desktop.menuAccent:"transparent"
+            color:menuBar.selectedMenu===(menuBar.entries.length+1)?desktop.menuAccent:"transparent"
             Rectangle {
                 anchors.centerIn:parent;width:keyboardTitle.implicitWidth+6;height:15
-                color:"transparent";border.color:desktop.openMenu===desktop.keyboardMenuIndex?"white":"black"
+                color:"transparent";border.color:menuBar.selectedMenu===(menuBar.entries.length+1)?"white":"black"
                 Text {id:keyboardTitle;objectName:"keyboard-menu-title";anchors.centerIn:parent;text:desktop.keyboardShortName(manager.input.keyboard.layout)
                       textFormat:Text.PlainText;font.pixelSize:10;font.bold:true;color:parent.border.color}
             }
-            MouseArea {anchors.fill:parent;hoverEnabled:true;onPressed:desktop.showMenu(desktop.keyboardMenuIndex)
-                onEntered:if(desktop.openMenu>=0 && desktop.openMenu!==desktop.keyboardMenuIndex)desktop.showMenu(desktop.keyboardMenuIndex)}
+            MouseArea {anchors.fill:parent;hoverEnabled:true;onPressed:desktop.showMenuOn(menuBar.entries.length+1,menuBar.output.name)
+                onEntered:if(menuBar.selectedMenu>=0 && menuBar.selectedMenu!==(menuBar.entries.length+1))desktop.showMenuOn(menuBar.entries.length+1,menuBar.output.name)}
         }
         // The application menu's etched strip, as in 9.2.2 (Lily Hewitt's About This Computer capture):
         // a solid white line, four grip dots, then a solid grey line through the top highlight.
@@ -1650,26 +1834,26 @@ Rectangle {
                 Rectangle {x:1;y:1;width:1;height:1;color:"white"}}}
             Rectangle {objectName:"application-menu-divider-shadow";x:5;y:0;width:1;height:parent.height;color:"#9c9c9c"}
         }
-        Rectangle {id:appMenu;objectName:"application-menu";anchors.right:parent.right;anchors.rightMargin:6;width:appTitle.implicitWidth+16;height:menuBar.height-1;color:desktop.openMenu===desktop.barEntries.length?desktop.menuAccent:"transparent"
+        Rectangle {id:appMenu;objectName:"application-menu";anchors.right:parent.right;anchors.rightMargin:6;width:appTitle.implicitWidth+16;height:menuBar.height-1;color:menuBar.selectedMenu===menuBar.entries.length?desktop.menuAccent:"transparent"
             // While an application asks for attention, the title alternates about once a second
             // with that application's icon alone, as 9.2.2 does (checked in Lily Hewitt's 9.2.2 VM).
-            readonly property var current:desktop.applicationsByName().find(function(a){return a.active})
-            readonly property var waiting:manager.applications.find(function(a){return a.attention && !a.active})
+            readonly property var current:desktop.applicationsFor(menuBar.output.name,menuBar.context).find(function(a){return a.active})
+            readonly property var waiting:(desktop.multipleMenuBars ? menuBar.context.applications || [] : manager.applications).find(function(a){return a.attention && !a.active})
             property bool alternate:false
             Timer {interval:1000;repeat:true;running:Boolean(appMenu.waiting);onTriggered:appMenu.alternate=!appMenu.alternate;onRunningChanged:if(!running)appMenu.alternate=false}
             Row {
                 id:appTitle;anchors.centerIn:parent;spacing:5
                 readonly property bool showWaiting:Boolean(appMenu.waiting) && appMenu.alternate
-                MenuGlyph {objectName:"application-menu-glyph";source:(appTitle.showWaiting?appMenu.waiting:appMenu.current)?.icon || "";kind:(appTitle.showWaiting?appMenu.waiting.name:manager.activeApplication)==="Finder"?"disk":"application";anchors.verticalCenter:parent.verticalCenter}
-                Text{id:appLabel;visible:!appTitle.showWaiting;text:appMenu.current ? appMenu.current.name : manager.activeApplication;textFormat:Text.PlainText;color:desktop.openMenu===desktop.barEntries.length?"white":"black";font.family:desktop.appearance.fontFamily;font.bold:desktop.menuFontBold;font.pixelSize:12;anchors.verticalCenter:parent.verticalCenter}
+                MenuGlyph {objectName:"application-menu-glyph";source:(appTitle.showWaiting?appMenu.waiting:appMenu.current)?.icon || "";kind:(appTitle.showWaiting?appMenu.waiting.name:(appMenu.current?.name || (desktop.multipleMenuBars ? "Finder" : manager.activeApplication)))==="Finder"?"disk":"application";anchors.verticalCenter:parent.verticalCenter}
+                Text{id:appLabel;visible:!appTitle.showWaiting;text:appMenu.current ? appMenu.current.name : (desktop.multipleMenuBars ? "Finder" : manager.activeApplication);textFormat:Text.PlainText;color:menuBar.selectedMenu===menuBar.entries.length?"white":"black";font.family:desktop.appearance.fontFamily;font.bold:desktop.menuFontBold;font.pixelSize:12;anchors.verticalCenter:parent.verticalCenter}
             }
             // Pressing opens the menu; dragging down past the open menu tears it off as the
             // Application Switcher, dropped where the button is released (9.2.2).
             MouseArea{
                 objectName:"application-menu-area";anchors.fill:parent;preventStealing:true
-                onPressed:{desktop.tearingSwitcher=false;desktop.showMenu(desktop.barEntries.length)}
+                onPressed:{desktop.tearingSwitcher=false;desktop.showMenuOn(menuBar.entries.length,menuBar.output.name)}
                 onPositionChanged:function(mouse){
-                    if(!pressed || desktop.openMenu!==desktop.barEntries.length)return
+                    if(!pressed || menuBar.selectedMenu!==menuBar.entries.length)return
                     let at=mapToItem(desktop,mouse.x,mouse.y)
                     desktop.tearPoint=at
                     desktop.tearingSwitcher=at.y>popup.y+popup.height+6
@@ -1678,8 +1862,8 @@ Rectangle {
                     if(!desktop.tearingSwitcher)return
                     desktop.tearingSwitcher=false
                     desktop.closeMenu()
-                    let area=manager.primaryDisplayRect
-                    desktop.appearance.setSwitcher(true,Math.max(0,Math.round(desktop.tearPoint.x-area.x-applicationSwitcher.width/2)),
+                    let area=menuBar.output
+                    desktop.saveSwitcher(area.name,true,Math.max(0,Math.round(desktop.tearPoint.x-area.x-158/2)),
                                                    Math.max(0,Math.round(desktop.tearPoint.y-area.y)))
                 }
                 onCanceled:desktop.tearingSwitcher=false
@@ -1695,8 +1879,11 @@ Rectangle {
     function chooseShellEntry(name, action, id) {
         if(blinkFlashes>0)return
         const blinks=desktop.appearance.general.menuBlinks
-        if(!(blinks>0)){dispatchShellCommand(action,id);return}
-        blinkRow=name;blinkCommand={action:action,id:id};blinkFlashes=2*blinks;menuBlink.start()
+        const output=menuOutput, context=menuContext
+        const target=trackedMenuContext || (output && (action==="hide" || action==="hide-others")
+            ? {window:context.window,shell:shellForOutput(output,context)} : null)
+        if(!(blinks>0)){dispatchBarCommand(action,id,output,target);return}
+        blinkRow=name;blinkCommand={action:action,id:id,output:output,target:target};blinkFlashes=2*blinks;menuBlink.start()
     }
     Timer {id:menuBlink;interval:45;repeat:true
         onTriggered:{
@@ -1705,7 +1892,7 @@ Rectangle {
             stop()
             const command=desktop.blinkCommand
             desktop.blinkRow="";desktop.blinkCommand=null
-            desktop.dispatchShellCommand(command.action,command.id)
+            desktop.dispatchBarCommand(command.action,command.id,command.output,command.target)
         }}
     Component {
         id: shellMenuRow
@@ -1765,8 +1952,8 @@ Rectangle {
     Rectangle {
         id: popup; objectName: "desktop-menu-popup"; z: 10001; visible:desktop.openMenu>=0 && desktop.exportedRoot<0
         scale:desktop.barScale;transformOrigin:Item.TopLeft
-        x:Math.max(menuBar.x,Math.min(desktop.openMenu===desktop.barEntries.length?desktop.barRight-(width+2)*desktop.barScale
-              :desktop.openMenu===desktop.keyboardMenuIndex?keyboardMenu.mapToItem(desktop,0,0).x:desktop.menuX(desktop.openMenu),desktop.barRight-width*desktop.barScale))
+        x:Math.max(menuArea.x,Math.min(desktop.openMenu===desktop.barEntries.length?desktop.barRight-(width+2)*desktop.barScale
+              :desktop.openMenu===desktop.keyboardMenuIndex?(desktop.menuBar ? desktop.menuBar.keyboardX() : menuArea.x):desktop.menuX(desktop.openMenu),desktop.barRight-width*desktop.barScale))
         y:desktop.barBottom
         width:desktop.shellMenuWidth(desktop.openMenu>=0 ? desktop.shellMenuEntries(desktop.openMenu) : [],false);height:items.height+2;color:"#ddd";border.color:"black"
         Rectangle {x:1;y:1;width:parent.width-3;height:1;color:"white"}
@@ -1786,9 +1973,9 @@ Rectangle {
         readonly property Item owner: desktop.stripModule!=="" ? stripMenu : popup
         scale:desktop.barScale;transformOrigin:Item.TopLeft
         x:owner.x+(owner.width+width-4)*desktop.barScale<=desktop.barRight?owner.x+(owner.width-4)*desktop.barScale
-            :Math.max(menuBar.x,owner.x-(width-4)*desktop.barScale)
+            :Math.max(menuArea.x,owner.x-(width-4)*desktop.barScale)
         y:Math.max(desktop.barBottom+desktop.barScale,Math.min(desktop.submenuY-desktop.barScale,
-            menuBar.y+manager.primaryDisplayRect.height-(height+2)*desktop.barScale))
+            menuArea.y+menuArea.height-(height+2)*desktop.barScale))
         width:desktop.shellMenuWidth(desktop.submenuEntries,false);height:subitems.height+2;color:"#ddd";border.color:"black"
         Rectangle {x:1;y:1;width:parent.width-3;height:1;color:"white"}
         Rectangle {x:1;y:2;width:1;height:parent.height-4;color:"white"}
@@ -1815,8 +2002,8 @@ Rectangle {
         // strip's top line and the module's top 2 px (docs/fidelity/control-strip.md).
         scale:desktop.barScale;transformOrigin:Item.TopLeft
         readonly property real shownHeight:height*desktop.barScale
-        readonly property real barEnd:menuBar.y+manager.menuBarHeight
-        x:Math.max(menuBar.x,Math.min(desktop.stripAnchor.x-desktop.barScale,desktop.barRight-width*desktop.barScale))
+        readonly property real barEnd:manager.primaryDisplayRect.y+manager.menuBarHeight
+        x:Math.max(manager.primaryDisplayRect.x,Math.min(desktop.stripAnchor.x-desktop.barScale,manager.primaryDisplayRect.x+manager.primaryDisplayRect.width-width*desktop.barScale))
         // Above the module (V922 E12), or below it when the strip sits under the menu bar.
         y:desktop.stripAnchor.y+2*desktop.barScale-shownHeight>=barEnd?desktop.stripAnchor.y+2*desktop.barScale-shownHeight
           :desktop.stripAnchor.y+desktop.stripAnchor.height-2*desktop.barScale+shownHeight<=manager.primaryDisplayRect.y+manager.primaryDisplayRect.height
@@ -1832,7 +2019,13 @@ Rectangle {
         visible:desktopFiles.busy;color:"#ddd";border.color:"#333"
         Text {id:operationLabel;anchors.centerIn:parent;text:desktopFiles.operationStatus;textFormat:Text.PlainText;font.pixelSize:12}
     }
-    ApplicationBrowser {id:applicationBrowser;sessionManager:manager;catalog:manager.applicationCatalog}
+    ApplicationBrowser {
+        id:applicationBrowser
+        property string placementOutput:""
+        sessionManager:manager
+        catalog:manager.applicationCatalog
+        placementRect:desktop.placementForOutput(placementOutput)
+    }
     ScreenshotDialog {id:screenshotDialog;sessionManager:manager;tool:manager.screenshots}
     // Command-Shift-4's crosshair over the whole desktop. Escape, another button or a click without
     // a drag copies nothing.
@@ -1988,8 +2181,22 @@ Rectangle {
         if(manager.shellModal){shellWindowPending=window;return}
         shellWindowPending=null
         if(window===controlPanels && !manager.desktopActive){let a=manager.applications.find(function(x){return x.active});controlPanelsReturnTo=a?a.id:0}
-        manager.activateDesktop()
+        if(multipleMenuBars) {
+            const output=manager.screenAt(Qt.rect(window.x,window.y,window.width,window.height))
+            if(!manager.activateDesktopOn(output))return
+            shellSelections=Object.assign({},shellSelections,{[output]:window})
+        } else manager.activateDesktop()
         if(window.visible)window.forceActiveFocus()
+    }
+    function shellWindowChangedOutput(window,from,to) {
+        if(!multipleMenuBars || !from || !to || shellSelections[from]!==window)return
+        const selected=Object.assign({},shellSelections)
+        delete selected[from]
+        if(window===frontShellWindow && window.front && manager.desktopActive && manager.activateDesktopOn(to)) {
+            selected[to]=window
+            window.forceActiveFocus()
+        }
+        shellSelections=selected
     }
     Connections {target:manager;function onContextChanged(){
         let w=desktop.shellWindowPending
@@ -2171,10 +2378,22 @@ Rectangle {
     property var launcherReturnWindow:null
     LauncherWindow {
         id:launcherWindow
+        property string placementOutput:""
+        readonly property rect launchArea:desktop.placementForOutput(placementOutput)
+        function launchX() { return launchArea.x+Math.max(8,Math.round((launchArea.width-width)/2)) }
+        function launchY() { return launchArea.y+Math.max(30,launchArea.height-height-60) }
+        function openOnOutput(output) {
+            if(desktop.multipleMenuBars && output!==manager.screenAt(Qt.rect(x,y,width,height))) {
+                placementOutput=output
+                x=Qt.binding(launchX)
+                y=Qt.binding(launchY)
+            }
+            open()
+        }
         source:manager
         z:front?3994:desktop.belowPasswordBox(launcherWindow,0.79)
-        x:manager.primaryDisplayRect.x+Math.max(8,Math.round((manager.primaryDisplayRect.width-width)/2))
-        y:manager.primaryDisplayRect.y+Math.max(30,manager.primaryDisplayRect.height-height-60)
+        x:launchX()
+        y:launchY()
         onRaised:{
             let previous=desktop.frontShellWindow
             if(previous && previous!==launcherWindow && previous.visible)desktop.launcherReturnWindow=previous
@@ -2334,16 +2553,24 @@ Rectangle {
         onTargetChanged:if(target!=="")restart();else stop()
         onTriggered:if(desktopFiles.dropTarget===target)desktopFiles.springOpen(target)
     }
-    ApplicationSwitcher {
-        id:applicationSwitcher;z:7990;sessionManager:manager;settings:desktop.appearance
-        applications:desktop.applicationsByName()
-        onChosen:function(id){desktop.dispatchShellCommand("app",id)}
+    Repeater {
+        model:desktop.menuOutputs.length
+        ApplicationSwitcher {
+            required property int index
+            readonly property var output:desktop.menuOutputs[index]
+            z:7990;sessionManager:manager;settings:desktop.appearance
+            screenRect:Qt.rect(output.x,output.y,output.width,output.height)
+            placement:desktop.switcherState(output.name)
+            applications:desktop.applicationsFor(desktop.multipleMenuBars ? output.name : "")
+            onChosen:function(id){desktop.activateListedApplication(id,desktop.multipleMenuBars ? output.name : "")}
+            onPlacementRequested:function(shown,x,y){desktop.saveSwitcher(output.name,shown,x,y)}
+        }
     }
     // The palette's outline, dotted, following the pointer while it is torn off the menu.
     Canvas {
         id:tearOutline;objectName:"application-switcher-outline";z:10002
         visible:desktop.tearingSwitcher
-        x:desktop.tearPoint.x-width/2;y:desktop.tearPoint.y;width:applicationSwitcher.width;height:applicationSwitcher.height
+        x:desktop.tearPoint.x-width/2;y:desktop.tearPoint.y;width:158;height:20+Math.max(1,desktop.applicationsFor(desktop.menuOutput).length)*24
         onVisibleChanged:if(visible)requestPaint()
         onPaint:{let c=getContext("2d");c.clearRect(0,0,width,height);c.fillStyle="#333"
             for(let x=0;x<width;x+=2){c.fillRect(x,0,1,1);c.fillRect(x,height-1,1,1)}

@@ -40,6 +40,23 @@ class DisplayTopologyFeedTests final:public QObject
         QCOMPARE(snapshot->layout.primary(),QString("HEADLESS-1"));
         QCOMPARE(snapshot->layout.outputs().last().transform,QString("90"));
     }
+    void validatesOptionalEdidIdentity()
+    {
+        auto object = document();
+        auto outputs = object["outputs"].toArray();
+        auto output = outputs[0].toObject();
+        const QString fingerprint(32, 'a');
+        output["edid"] = fingerprint;
+        outputs[0] = output;
+        object["outputs"] = outputs;
+        const auto snapshot = parseDisplaySnapshot(QJsonDocument(object).toJson());
+        QVERIFY(snapshot);
+        QCOMPARE(snapshot->layout.outputs().first().edid, fingerprint);
+        output["edid"] = "not a fingerprint";
+        outputs[0] = output;
+        object["outputs"] = outputs;
+        QVERIFY(!parseDisplaySnapshot(QJsonDocument(object).toJson()));
+    }
     void rejectsMalformedVersionsCoordinatesAndInventories()
     {
         QVERIFY(!parseDisplaySnapshot("[]"));

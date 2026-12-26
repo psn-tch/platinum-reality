@@ -206,7 +206,7 @@ bool DesktopItems::acceptsPoint(int x, int y) const
     if (m_displayLayout->mode() == DisplayLayout::Mode::Mirror)
         return primary.contains(x, y);
     for (const auto &output : m_displayLayout->outputs())
-        if (output.logical.contains(x, y))
+        if (output.logical.adjusted(0, platinumMenuBarHeight, 0, 0).contains(x, y))
             return true;
     return false;
 }

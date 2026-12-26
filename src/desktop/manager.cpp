@@ -1137,6 +1137,270 @@ void NativeManager::launchDesktopFile(const QString &path)
     }
     launch(plan.program, plan.arguments, plan.workingDirectory, plan.existingApplicationSettings);
 }
+void NativeManager::selectMenuProvider(MenuBroker *broker, ManagedWindow *active)
+{
+    // Dialogs commonly have no menu endpoint. Resolve only through explicit,
+    // same-application ancestry; app labels/PIDs alone never select a menu.
+    auto *menuWindow = active;
+    for (std::size_t depth = 0; menuWindow && depth < m_state.windows.size(); ++depth)
+    {
+        auto *candidate = menuWindow->xdg ? menuWindow->xdg->surface() : nullptr;
+        const auto endpoint = m_menuEndpoints.value(candidate);
+        if (!endpoint.first.isEmpty() && !endpoint.second.isEmpty())
+            break;
+        const auto current = m_state.windows.find(menuWindow->identity);
+        if (current == m_state.windows.end() || !current->second.parent)
+            break;
+        auto *parent = find(current->second.parent->value);
+        if (!parent ||
+            m_state.windows.at(parent->identity).application != current->second.application)
+            break;
+        menuWindow = parent;
+    }
+    auto *surface = menuWindow && menuWindow->xdg ? menuWindow->xdg->surface() : nullptr;
+    const auto endpoint = m_menuEndpoints.value(surface);
+    const auto menuPid = liveSurfaceClientPid(surface);
+    broker->select(menuWindow && menuPid ? menuWindow->id() : 0,
+                     menuPid ? endpoint.first : QString(), menuPid ? endpoint.second : QString(),
+                     menuPid);
+    broker->setInteractionContext(active ? active->id() : 0,
+                                    shellModal() ||
+                                        (active && (active->modal() || active->shadeInMotion)));
+}
+
+QString NativeManager::windowMonitor(WindowId id) const
+{
+    if (!m_state.windows.contains(id))
+        return {};
+    auto screen = window_screen(m_state, id);
+    // A dialog follows its family's actual fullscreen output, even if the
+    // normal window geometry used when leaving fullscreen is on another one.
+    auto root = id;
+    while (const auto parent = m_state.windows.at(root).parent)
+        root = *parent;
+    const auto *window = find(root.value);
+    if (window && window->fullScreen && !window->fullScreenGeometry.isEmpty())
+    {
+        const auto rect = window->fullScreenGeometry;
+        screen = screen_of(m_state, {{rect.x(), rect.y()},
+                                     {std::uint32_t(rect.width()), std::uint32_t(rect.height())}});
+    }
+    return QString::fromStdString(m_state.screens.at(screen).screen.name);
+}
+
+QString NativeManager::outputAt(int x, int y) const
+{
+    const auto screen = screen_of(m_state, {{x, y}, {1, 1}});
+    return QString::fromStdString(m_state.screens.at(screen).screen.name);
+}
+
+QString NativeManager::focusedOutput() const
+{
+    if (m_state.active.window)
+        return windowMonitor(*m_state.active.window);
+    return QString::fromStdString(m_state.screens.at(currentScreen()).screen.name);
+}
+QString NativeManager::pointerOutput() const
+{
+    const auto layout = effectiveDisplayLayout();
+    const auto pointer = layout.hostToDesktop(m_view->mapFromGlobal(QCursor::pos()).toPointF());
+    if (!pointer || layout.mode() == DisplayLayout::Mode::Mirror)
+        return layout.primary();
+    for (const auto &output : layout.outputs())
+        if (output.logical.contains(pointer->toPoint()))
+            return output.name;
+    return layout.primary();
+}
+
+qulonglong NativeManager::monitorWindow(const QString &output) const
+{
+    if (m_monitorSelection.contains(output))
+        return m_monitorSelection.value(output);
+    return 0;
+}
+
+void NativeManager::updateMonitorContexts()
+{
+    const auto active = activeWindowId();
+    if (active && (m_focusHistory.isEmpty() || m_focusHistory.front() != active))
+    {
+        m_focusHistory.removeAll(active);
+        m_focusHistory.prepend(active);
+    }
+    m_focusHistory.removeIf([&](auto id) { return !m_state.windows.contains(WindowId{id}); });
+    if (m_state.screens.size() < 2)
+    {
+        for (auto *broker : std::as_const(m_monitorBrokers))
+            broker->deleteLater();
+        m_monitorBrokers.clear();
+        m_monitorSelection.clear();
+        m_lastFocusWindow = 0;
+        m_lastFocusOutput.clear();
+        return;
+    }
+
+    const auto activeOutput = active ? windowMonitor(WindowId{active}) : QString();
+    if (active && (active != m_lastFocusWindow || activeOutput != m_lastFocusOutput))
+    {
+        m_keyboardMonitor = activeOutput;
+        m_monitorSelection.insert(activeOutput, active);
+    }
+    m_lastFocusWindow = active;
+    m_lastFocusOutput = activeOutput;
+    const auto order = visible_order(m_state);
+    QSet<QString> outputs;
+    for (const auto &screen : m_state.screens)
+    {
+        const auto output = QString::fromStdString(screen.screen.name);
+        outputs.insert(output);
+        const auto eligible = [&](qulonglong id) {
+            return id && m_state.windows.contains(WindowId{id}) && windowMonitor(WindowId{id}) == output &&
+                   presentation(m_state, WindowId{id}) == Presentation::body;
+        };
+        const auto chosen = m_monitorSelection.find(output);
+        // An explicit Finder selection (zero) remains until a window receives focus here.
+        if (chosen == m_monitorSelection.end() || (chosen.value() && !eligible(chosen.value())))
+        {
+            const auto recent = std::find_if(m_focusHistory.cbegin(), m_focusHistory.cend(), eligible);
+            const auto front = std::find_if(order.rbegin(), order.rend(), [&](auto id) { return eligible(id.value); });
+            m_monitorSelection.insert(output, recent != m_focusHistory.cend() ? *recent :
+                                               front != order.rend() ? front->value : 0);
+        }
+        auto *&broker = m_monitorBrokers[output];
+        if (!broker)
+            broker = new MenuBroker(m_compositor != nullptr, this, false);
+        selectMenuProvider(broker, find(monitorWindow(output)));
+    }
+    for (auto it = m_monitorBrokers.begin(); it != m_monitorBrokers.end();)
+        if (!outputs.contains(it.key()))
+        {
+            it.value()->deleteLater();
+            m_monitorSelection.remove(it.key());
+            it = m_monitorBrokers.erase(it);
+        }
+        else
+            ++it;
+}
+
+QVariantMap NativeManager::monitorContext(const QString &output) const
+{
+    const auto window = monitorWindow(output);
+    const auto *record = find(window);
+    QVariantList local;
+    for (const auto &value : applications())
+    {
+        auto application = value.toMap();
+        const ApplicationId id{application.value("id").toULongLong()};
+        const auto &windows = m_state.applications.at(id).windows_back_to_front;
+        QVariantList workspaces;
+        std::set<std::uint32_t> numbers;
+        bool shown = false;
+        for (auto candidate : windows)
+            if (windowMonitor(candidate) == output)
+            {
+                numbers.insert(m_state.windows.at(candidate).workspace);
+                shown = shown || on_shown_workspace(m_state, candidate);
+            }
+        if (numbers.empty())
+            continue;
+        for (auto number : numbers)
+            workspaces.append(int(number));
+        application["workspaces"] = workspaces;
+        application["onShownWorkspace"] = shown;
+        application["active"] = window && m_state.windows.at(WindowId{window}).application == id;
+        local.append(application);
+    }
+    return {{"window", window},
+            {"broker", QVariant::fromValue(static_cast<QObject *>(m_monitorBrokers.value(output)))},
+            {"applications", local},
+            {"fullscreen", record && record->fullScreen},
+            {"desktop", window == 0}};
+}
+
+bool NativeManager::activateMonitorWindow(const QString &output, qulonglong id)
+{
+    if (shellModal() || !id || windowMonitor(WindowId{id}) != output || !m_monitorBrokers.contains(output))
+        return false;
+    activate(id, true);
+    return activeWindowId() == id;
+}
+
+void NativeManager::activateMonitorApplication(const QString &output, qulonglong id)
+{
+    const auto app = m_state.applications.find(ApplicationId{id});
+    if (app == m_state.applications.end() || !m_monitorBrokers.contains(output))
+        return;
+    const auto local = [&](qulonglong candidate) {
+        const auto window = m_state.windows.find(WindowId{candidate});
+        return window != m_state.windows.end() && window->second.application == app->first &&
+               windowMonitor(window->first) == output;
+    };
+    for (bool shownOnly : {true, false})
+    {
+        const auto eligible = [&](qulonglong candidate) {
+            return local(candidate) && (!shownOnly || on_shown_workspace(m_state, WindowId{candidate}));
+        };
+        for (auto candidate : m_focusHistory)
+            if (eligible(candidate))
+            {
+                activateMonitorWindow(output, candidate);
+                return;
+            }
+        for (auto it = app->second.windows_back_to_front.rbegin(); it != app->second.windows_back_to_front.rend(); ++it)
+            if (eligible(it->value))
+            {
+                activateMonitorWindow(output, it->value);
+                return;
+            }
+    }
+}
+
+void NativeManager::hideMonitorApplication(const QString &output, bool others)
+{
+    if (shellModal() || !m_monitorBrokers.contains(output))
+        return;
+    const auto window = m_state.windows.find(WindowId{monitorWindow(output)});
+    const auto selected = window == m_state.windows.end() ? m_desktopApplication : window->second.application;
+    if (!others)
+    {
+        dispatch(HideApplication{selected});
+        return;
+    }
+    std::vector<ApplicationId> ids;
+    for (const auto &[id, application] : m_state.applications)
+        if (id != selected && !application.hidden)
+            ids.push_back(id);
+    {
+        QScopedValueRollback<bool> defer(m_synchronizationDeferred, true);
+        for (auto id : ids)
+            dispatch(HideApplication{id});
+    }
+    synchronize();
+}
+
+bool NativeManager::activateDesktopAt(int x, int y)
+{
+    return activateDesktopOn(outputAt(x, y));
+}
+
+bool NativeManager::activateDesktopOn(const QString &output)
+{
+    if (m_state.screens.size() < 2)
+        return activateDesktop();
+    if (shellModal() || !m_monitorBrokers.contains(output))
+        return false;
+    const auto result = transition(m_state, {m_state.session, ActivateDesktop{m_desktopApplication}});
+    if (result.status == Status::rejected)
+        return false;
+    m_keyboardMonitor = output;
+    m_monitorSelection.insert(output, 0);
+    if (result.status == Status::no_change)
+        synchronize();
+    else
+        dispatch(ActivateDesktop{m_desktopApplication});
+    return desktopActive();
+}
+
 bool NativeManager::activateDesktop()
 {
     if (shellModal())
@@ -1242,6 +1506,10 @@ std::size_t NativeManager::currentScreen() const
     if (m_state.active.window && m_state.windows.contains(*m_state.active.window))
         return window_screen(m_state, *m_state.active.window);
     const auto pointer = effectiveDisplayLayout().hostToDesktop(m_view->mapFromGlobal(QCursor::pos()).toPointF());
+    if (m_state.screens.size() > 1)
+        for (std::size_t i = 0; i < m_state.screens.size(); ++i)
+            if (QString::fromStdString(m_state.screens[i].screen.name) == m_keyboardMonitor)
+                return i;
     if (!pointer)
         return 0;
     return screen_of(m_state, {{int(pointer->x()), int(pointer->y())}, {1, 1}});
@@ -1892,6 +2160,9 @@ void NativeManager::synchronize()
         if (auto *sounds = qobject_cast<AlertSounds *>(m_alertSounds))
             sounds->play();
     m_passwordBoxShowing = passwordBox;
+    auto *active = m_state.active.window ? find(m_state.active.window->value) : nullptr;
+    selectMenuProvider(m_broker, active);
+    updateMonitorContexts();
     emit contextChanged();
     auto focus = desired_focus(m_state);
     auto *window = !shellModal() && focus.window ? find(focus.window->value) : nullptr;
@@ -1905,34 +2176,6 @@ void NativeManager::synchronize()
         emit focusWindow(window->id());
     else if (desktopActive() && !m_state.menu && !shellModal())
         emit focusDesktop();
-    auto *active = m_state.active.window ? find(m_state.active.window->value) : nullptr;
-    // Dialogs commonly have no menu endpoint. Resolve only through explicit,
-    // same-application ancestry; app labels/PIDs alone never select a menu.
-    auto *menuWindow = active;
-    for (std::size_t depth = 0; menuWindow && depth < m_state.windows.size(); ++depth)
-    {
-        auto *candidate = menuWindow->xdg ? menuWindow->xdg->surface() : nullptr;
-        const auto endpoint = m_menuEndpoints.value(candidate);
-        if (!endpoint.first.isEmpty() && !endpoint.second.isEmpty())
-            break;
-        const auto current = m_state.windows.find(menuWindow->identity);
-        if (current == m_state.windows.end() || !current->second.parent)
-            break;
-        auto *parent = find(current->second.parent->value);
-        if (!parent ||
-            m_state.windows.at(parent->identity).application != current->second.application)
-            break;
-        menuWindow = parent;
-    }
-    auto *surface = menuWindow && menuWindow->xdg ? menuWindow->xdg->surface() : nullptr;
-    const auto endpoint = m_menuEndpoints.value(surface);
-    const auto menuPid = liveSurfaceClientPid(surface);
-    m_broker->select(menuWindow && menuPid ? menuWindow->id() : 0,
-                     menuPid ? endpoint.first : QString(), menuPid ? endpoint.second : QString(),
-                     menuPid);
-    m_broker->setInteractionContext(active ? active->id() : 0,
-                                    shellModal() ||
-                                        (active && (active->modal() || active->shadeInMotion)));
     queueClientFlush();
     if (!m_stateFile.isEmpty())
     {
@@ -2034,8 +2277,7 @@ void NativeManager::setShadeInMotion(qulonglong id, bool running)
 QPoint NativeManager::popUpPosition(const ManagedWindow *w) const
 {
     const auto screen = w->popUpArea;
-    const int top = screen.y() + (screen.contains(effectiveDisplayLayout().primaryRect().topLeft())
-                                      ? platinumMenuBarHeight : 0);
+    const int top = screen.y() + platinumMenuBarHeight;
     const int x = std::clamp(w->tabX, screen.x(), std::max(screen.x(), screen.right() + 1 - (w->width() + 6)));
     return {x, std::max(top, screen.bottom() + 1 - (w->height() + 27 + 13))};
 }
@@ -2308,6 +2550,10 @@ DisplayLayout NativeManager::effectiveDisplayLayout() const
 {
     return m_displayLayout ? *m_displayLayout : DisplayLayout::single(m_view->size());
 }
+bool NativeManager::mirroredDisplays() const
+{
+    return m_displayLayout && m_displayLayout->mode() == DisplayLayout::Mode::Mirror;
+}
 QRect NativeManager::windowScreen(const ManagedWindow *window) const
 {
     return effectiveDisplayLayout().screenForWindow(QRect(window->x(),window->y(),window->width(),window->height()));
@@ -2327,44 +2573,83 @@ void NativeManager::setDisplayLayout(const DisplayLayout &layout)
     if (m_state.move)
         finishWindowMove(m_state.move->window.value, false);
     const auto previous=effectiveDisplayLayout();
-    // Before the windows are rescued, so the policy still sees which screen each was showing on.
-    updateScreens(layout);
-    m_displayLayout=layout;
-    m_desktopItems->setDisplayLayout(layout);
-    for(auto *window:m_windows) {
-        // Fullscreen content size is observed at the retained normal-window
-        // position. Combining those values can select a different monitor at a
-        // boundary; the stored fullscreen rectangle identifies the real one.
-        const auto oldScreen=window->fullScreen ? window->fullScreenGeometry
-            : previous.screenForWindow(QRect(window->x(),window->y(),window->width(),window->height()));
-        QPoint position(window->x(),window->y());
-        QString connector;
-        for(const auto &output:previous.outputs()) if(output.logical==oldScreen) connector=output.name;
-        QRect destination;
-        if(previous.mode()==DisplayLayout::Mode::Extend && layout.mode()==DisplayLayout::Mode::Extend)
-            for(const auto &output:layout.outputs()) if(output.name==connector) destination=output.logical;
-        if(!destination.isEmpty()) position+=destination.topLeft()-oldScreen.topLeft();
-        const QSize size(window->width(),window->height());
-        const auto reachable=layout.reachablePosition(position,size);
-        if(window->fullScreen && (destination.isEmpty() || reachable!=position))
-            window->restoreNeedsRescue=true;
-        if(reachable!=position) position=layout.reachablePosition(position,size,true);
-        // A window sized for a bigger monitor that went away shrinks to the one it is now on, as
-        // new windows are fitted, with its title bar and resize box on screen (Lily Hewitt, 2026-10-22).
-        if(!window->fullScreen && window->top && window->canResize()) {
-            const auto screen=layout.screenForWindow(QRect(position,size));
-            const auto fit=boundedContentSize(size.boundedTo(QSize(screen.width()-12,screen.height()-60)),
-                                              window->top->minSize(),window->top->maxSize());
-            if(fit!=size) {
-                window->top->sendConfigure(fit,configureStates(window));
-                queueClientFlush();
-                position=layout.reachablePosition(position,fit,true);
+    const bool hadLayout = m_displayLayout.has_value();
+    const bool extended = previous.mode() == DisplayLayout::Mode::Extend && layout.mode() == DisplayLayout::Mode::Extend;
+    const bool rememberDisconnected = extended && m_displayDetails.mirrors.isEmpty();
+    {
+        // Publish the monitor selections after all windows have their final positions.
+        QScopedValueRollback<bool> defer(m_synchronizationDeferred, true);
+        // Before the windows are rescued, so the policy still sees which screen each was showing on.
+        updateScreens(layout);
+        m_displayLayout=layout;
+        m_desktopItems->setDisplayLayout(layout);
+        for(auto *window:m_windows) {
+            // Fullscreen content size is observed at the retained normal-window
+            // position. Combining those values can select a different monitor at a
+            // boundary; the stored fullscreen rectangle identifies the real one.
+            const auto oldScreen=window->fullScreen ? window->fullScreenGeometry
+                : previous.screenForWindow(QRect(window->x(),window->y(),window->width(),window->height()));
+            QPoint position(window->x(), window->y());
+            const QSize size(window->width(), window->height());
+            const auto oldOutput = std::find_if(previous.outputs().cbegin(), previous.outputs().cend(),
+                                               [&](const DisplayOutput &output) { return output.logical == oldScreen; });
+            const auto *continuing = extended && oldOutput != previous.outputs().cend()
+                ? layout.matchingOutput(*oldOutput) : nullptr;
+            // Keep the first home across any number of fallback displays. A later
+            // hotplug may renumber DisplayPort connectors, so prefer EDID when known.
+            if (rememberDisconnected && hadLayout && oldOutput != previous.outputs().cend() && !continuing &&
+                !window->disconnectedPlacement)
+            {
+                const auto normalSize = window->fullScreen && window->restoreSize.isValid() ? window->restoreSize : size;
+                window->disconnectedPlacement = ManagedWindow::DisconnectedPlacement{
+                    *oldOutput, position - oldScreen.topLeft(), normalSize};
             }
+            const auto *returning = rememberDisconnected && window->disconnectedPlacement
+                ? layout.matchingOutput(window->disconnectedPlacement->output) : nullptr;
+            const auto *destinationOutput = returning ? returning : continuing;
+            const auto destination = destinationOutput ? destinationOutput->logical : QRect();
+            QSize requestedSize = size;
+            if (returning)
+            {
+                position = destination.topLeft() + window->disconnectedPlacement->offset;
+                requestedSize = window->disconnectedPlacement->size;
+                window->disconnectedPlacement.reset();
+                if (window->fullScreen)
+                    window->restoreSize = requestedSize;
+            }
+            else if (continuing)
+                position += destination.topLeft() - oldScreen.topLeft();
+            const auto reachable = layout.reachablePosition(position, size);
+            if (window->fullScreen && (destination.isEmpty() || reachable != position || returning))
+                window->restoreNeedsRescue = true;
+            if (!returning && reachable != position)
+                position = layout.reachablePosition(position, size, true);
+            // A rescued window may have shrunk. Restore its normal size if it fits
+            // on the returning screen, and otherwise keep both its grips reachable.
+            const auto screen = returning ? destination : layout.screenForWindow(QRect(position, size));
+            auto fit = window->fullScreen ? window->restoreSize : size;
+            if (!window->fullScreen && window->top && window->canResize())
+            {
+                fit = boundedContentSize(requestedSize.boundedTo(QSize(screen.width() - 12, screen.height() - 60)),
+                                         window->top->minSize(), window->top->maxSize());
+                if (fit != size)
+                {
+                    window->top->sendConfigure(fit, configureStates(window));
+                    queueClientFlush();
+                    if (!returning)
+                        position = layout.reachablePosition(position, fit, true);
+                }
+            }
+            if (returning)
+                position = DisplayLayout::reachablePositionOn(destination, position, fit.isValid() ? fit : size, true);
+            // A visible window should stay visible on return, even if the
+            // fallback display was showing a different workspace.
+            dispatch(SetPosition{window->identity, {position.x(), position.y()}, returning && window->shown()});
+            if(window->fullScreen) window->fullScreenGeometry=destination.isEmpty()?layout.primaryRect():destination;
         }
-        dispatch(SetPosition{window->identity,{position.x(),position.y()}});
-        if(window->fullScreen) window->fullScreenGeometry=destination.isEmpty()?layout.primaryRect():destination;
+        refitFullScreens();
     }
-    refitFullScreens();
+    synchronize();
     // A client that fixed its size too big for the remaining monitor goes full screen there.
     for(auto *window:m_windows)
         if(!window->fullScreen && oversizedFixedWindow(window))
@@ -2384,10 +2669,13 @@ void NativeManager::moveWindow(qulonglong id, int x, int y)
 {
     if (shellModal())
         return;
-    const auto *window=find(id);
-    if(!window) return;
-    const auto position=effectiveDisplayLayout().reachablePosition({x,y},{window->width(),window->height()});
-    dispatch(SetPosition{{id},{position.x(),position.y()}});
+    auto *window = find(id);
+    if (!window)
+        return;
+    const auto position = effectiveDisplayLayout().reachablePosition({x, y}, {window->width(), window->height()});
+    if (position != QPoint(window->x(), window->y()))
+        window->disconnectedPlacement.reset();
+    dispatch(SetPosition{{id}, {position.x(), position.y()}});
 }
 QRect NativeManager::windowMoveRect() const
 {
@@ -2445,6 +2733,9 @@ void NativeManager::finishWindowMove(qulonglong id, bool commit)
 {
     if (!m_state.move || m_state.move->window != WindowId{id})
         return;
+    if (commit && m_state.move->preview != m_state.move->origin)
+        if (auto *window = find(id))
+            window->disconnectedPlacement.reset();
     dispatch(EndWindowMove{{id}, commit});
     // A cancelled CSD grab remains suppressed until its physical release as Qt's
     // shell integration still owns that grab. Its later moveItem writes are ignored.
@@ -2513,6 +2804,8 @@ void NativeManager::resizeWindow(qulonglong id, int width, int height)
     if (!w || !w->top || !w->canResize() || w->fullScreen || w->shadeInMotion || shellModal())
         return;
     const auto size = boundedContentSize({width, height}, w->top->minSize(), w->top->maxSize());
+    if (w->disconnectedPlacement)
+        w->disconnectedPlacement->size = size;
     w->top->sendConfigure(size, configureStates(w));
     queueClientFlush();
 }
@@ -2566,7 +2859,7 @@ bool NativeManager::oversizedFixedWindow(const ManagedWindow *w) const
     if (size.isEmpty() || w->top->minSize() != size)
         return false;
     const auto screen = windowScreen(w);
-    const int chrome = (screen == effectiveDisplayLayout().primaryRect() ? platinumMenuBarHeight : 0) + 22;
+    const int chrome = platinumMenuBarHeight + 22;
     return size.width() > screen.width() || size.height() + chrome > screen.height();
 }
 void NativeManager::setFullScreen(ManagedWindow *w, bool fullScreen, QWaylandOutput *requested)
@@ -2579,13 +2872,15 @@ void NativeManager::setFullScreen(ManagedWindow *w, bool fullScreen, QWaylandOut
     // leave full screen keeps it there while the window cannot fit.
     if (!fullScreen && oversizedFixedWindow(w))
         fullScreen = true;
+    const bool entering = fullScreen && !w->fullScreen;
+    const bool changedMode = fullScreen != w->fullScreen;
+    const auto previousScreen = w->fullScreenGeometry;
     // xdg-shell requires a configure in reply even when nothing changes.
-    if (fullScreen && !w->fullScreen)
+    if (entering)
     {
         w->restoreSize = QSize(w->width(), w->height());
         w->fullScreenGeometry = windowScreen(w);
         w->fullScreen = true;
-        activate(w->id());
     }
     else if (!fullScreen && w->fullScreen)
         w->fullScreen = false;
@@ -2593,11 +2888,15 @@ void NativeManager::setFullScreen(ManagedWindow *w, bool fullScreen, QWaylandOut
         const auto target=requestedScreen(requested);
         if(!target.isEmpty()) w->fullScreenGeometry=target;
     }
+    if (entering)
+        activate(w->id());
     const auto size = w->fullScreen ? w->fullScreenGeometry.size()
                       : w->restoreSize.isValid() ? w->restoreSize
                                                  : QSize(w->width(), w->height());
     w->top->sendConfigure(size, configureStates(w));
     emit w->changed();
+    if (m_state.screens.size() > 1 && (changedMode || w->fullScreenGeometry != previousScreen))
+        synchronize();
     queueClientFlush();
     if(!w->fullScreen)
         QTimer::singleShot(0,w,[this,w]{rescueRestoredWindow(w);});
@@ -2624,7 +2923,7 @@ void NativeManager::zoom(qulonglong id, QPointF pointer)
         const auto screen = clicked ? effectiveDisplayLayout().screenForWindow(QRect(pointer.toPoint(), QSize(1, 1)))
                                     : windowScreen(w);
         const int width = std::min(850, screen.width() - 110), height = std::max(120, screen.height() - 140);
-        const int top = screen.y() + (screen.contains(effectiveDisplayLayout().primaryRect().topLeft()) ? platinumMenuBarHeight : 0);
+        const int top = screen.y() + platinumMenuBarHeight;
         const QPoint fitted(std::clamp(w->x(), screen.x(), std::max(screen.x(), screen.right() + 1 - width)),
                             std::clamp(w->y(), top, std::max(top, screen.bottom() + 1 - height)));
         w->userPosition.reset();
@@ -2658,7 +2957,7 @@ void NativeManager::fillScreen(qulonglong id, QPointF pointer)
     // with the frame's chrome inside too.
     const auto screen = clicked ? effectiveDisplayLayout().screenForWindow(QRect(clicked->toPoint(), QSize(1, 1)))
                                 : windowScreen(w);
-    const int top = screen.y() + (screen.contains(effectiveDisplayLayout().primaryRect().topLeft()) ? platinumMenuBarHeight : 0);
+    const int top = screen.y() + platinumMenuBarHeight;
     const QPoint position(w->x(), w->y());
     if (w->filled && position == w->filledAt)
     {
@@ -3615,6 +3914,7 @@ QVariantList NativeManager::windowMenu() const
     for (auto *window : windows)
         result.push_back(QVariantMap{{"id", window->id()},
                                      {"title", window->title().isEmpty() ? "Untitled" : window->title()},
+                                     {"output", windowMonitor(window->identity)},
                                      {"active", window->active()},
                                      {"collapsed", window->collapsed()}});
     return result;

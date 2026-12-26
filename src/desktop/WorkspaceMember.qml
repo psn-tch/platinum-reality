@@ -26,9 +26,12 @@ QtObject {
         const now = sessionManager.screenAt(bounds())
         if (workspace > 0 && now === screen) return
         const showing = sessionManager.screenWorkspaces[now] || 1
+        const previous = screen
         // A window waiting on a hidden workspace keeps its number wherever it is put.
         if (workspace === 0 || !away) workspace = showing
         screen = now
+        if (previous !== now && typeof desktop !== "undefined" && desktop && desktop.shellWindowChangedOutput)
+            desktop.shellWindowChangedOutput(window, previous, now)
     }
     function moveTo(number) {
         if (number >= 1 && number <= 9 && window.visible) workspace = number
