@@ -2,7 +2,8 @@
 """Fingerprint login for the Fingerprints control panel (docs/fingerprints.md). JSON lines out.
 Usage: platinum-fingerprint-login status
        platinum-fingerprint-login set <login on|off> <sudo on|off>     (through pkexec)
-       platinum-fingerprint-login install-support                       (through pkexec)"""
+       platinum-fingerprint-login install-support                       (through pkexec)
+       platinum-fingerprint-login refresh            (pacman's hook, when polkit's own file changes)"""
 import json
 import os
 import sys
@@ -21,7 +22,7 @@ def main(arguments):
         report(platinum_fingerprint.status())
         return 0
     switch = {'on': True, 'off': False}
-    if not (arguments == ['install-support']
+    if not (arguments in (['install-support'], ['refresh'])
             or (len(arguments) == 3 and arguments[0] == 'set' and arguments[1] in switch and arguments[2] in switch)):
         report({'error': __doc__.split('\n', 1)[1]})
         return 2
@@ -31,6 +32,8 @@ def main(arguments):
     try:
         if arguments[0] == 'install-support':
             platinum_fingerprint.install_support(report)
+        elif arguments[0] == 'refresh':
+            report({'refreshed': platinum_fingerprint.refresh()})
         else:
             backup = platinum_fingerprint.apply(login=switch[arguments[1]], sudo=switch[arguments[2]])
             if backup:

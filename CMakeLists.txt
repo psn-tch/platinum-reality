@@ -360,6 +360,7 @@ install(FILES packaging/platinum-wait-online.conf
 install(FILES scripts/platinum_fingerprint.py DESTINATION "${PLATINUM_LIBDIR}")
 install(PROGRAMS scripts/platinum-fingerprint-login DESTINATION "${PLATINUM_LIBDIR}")
 install(FILES packaging/org.platinumreality.fingerprint.policy DESTINATION "${CMAKE_INSTALL_DATADIR}/polkit-1/actions")
+install(FILES packaging/platinum-fingerprint-polkit.hook DESTINATION "${CMAKE_INSTALL_DATADIR}/libalpm/hooks")
 # The Control Strip's Camera switch (docs/camera-switch.md): its root helper and polkit actions
 # (off without a password, on with an administrator's).
 install(FILES scripts/platinum_webcam.py DESTINATION "${PLATINUM_LIBDIR}")

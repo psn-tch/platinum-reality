@@ -70,6 +70,25 @@ class FingerprintLoginTests(unittest.TestCase):
         self.assertEqual(self.pam('sudo'), (FIXTURES / 'sudo').read_text())
         self.assertEqual(fingerprint.status(self.root), {'available': True, 'login': True, 'sudo': False})
 
+    def test_a_polkit_update_reaches_our_copy_and_an_own_file_is_left_alone(self):
+        self.apply(True, False)
+        vendor = self.root / 'usr/lib/pam.d/polkit-1'
+        # polkit changes its own file (a new account line): our copy in /etc/pam.d hid it until now.
+        vendor.write_text(vendor.read_text() + 'account    include      system-auth\n')
+        self.assertEqual(fingerprint.refresh(self.root), ['polkit-1'])
+        polkit = self.pam('polkit-1')
+        self.assertIn('account    include      system-auth\n', polkit)
+        self.assertEqual(self.auth(polkit)[0], ['-auth', 'sufficient', 'pam_fprintd.so', 'max-tries=3', 'timeout=10'])
+        self.assertEqual(fingerprint.refresh(self.root), [])  # Already current.
+        # Turning it off still gives polkit its own file back.
+        self.apply(False, False)
+        self.assertFalse((self.root / 'etc/pam.d/polkit-1').exists())
+        # An administrator's own /etc/pam.d/polkit-1 (no header of ours) is never replaced.
+        own = '#%PAM-1.0\nauth       include      system-auth\n'
+        (self.root / 'etc/pam.d/polkit-1').write_text(own)
+        self.assertEqual(fingerprint.refresh(self.root), [])
+        self.assertEqual(self.pam('polkit-1'), own)
+
     def test_off_gives_back_every_file_byte_for_byte(self):
         self.apply(True, True)
         self.assertEqual(fingerprint.status(self.root)['sudo'], True)

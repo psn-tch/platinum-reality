@@ -199,6 +199,27 @@ def apply(root=Path('/'), login=False, sudo=False, now=None):
     return folder
 
 
+def refresh(root=Path('/')):
+    """Rebuild our copies of vendor services (polkit-1) from the vendor's current file, keeping our
+    lines: run by a pacman hook when polkit updates /usr/lib/pam.d/polkit-1, which the copy in
+    /etc/pam.d otherwise hides for as long as fingerprints are on. Returns the services rebuilt."""
+    root, rebuilt = Path(root), []
+    for name, vendor_path in VENDOR.items():
+        path, vendor = root / 'etc/pam.d' / name, root / vendor_path
+        header = COPIED.format(vendor_path) + '\n'
+        if not path.is_file() or path.is_symlink() or not vendor.is_file():
+            continue
+        text = _read(path)
+        if not text.startswith(header):
+            continue  # Not our copy: the person's own file, left alone.
+        new = with_lines(header + _read(vendor), SERVICES[name])
+        if not _rules(new) or new == text:
+            continue
+        _write(path, new)
+        rebuilt.append(name)
+    return rebuilt
+
+
 def install_support(report):
     """Install fprintd with pacman (the helper runs this as root)."""
     process = subprocess.run(['pacman', '-S', '--needed', '--noconfirm', 'fprintd'], capture_output=True,

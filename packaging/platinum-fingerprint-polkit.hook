@@ -1,0 +1,12 @@
+# Fingerprint login keeps a marked copy of polkit's sign-in rules in /etc/pam.d/polkit-1, which hides
+# polkit's own file. When polkit updates that file, rebuild the copy from it (docs/fingerprints.md).
+[Trigger]
+Operation = Install
+Operation = Upgrade
+Type = Path
+Target = usr/lib/pam.d/polkit-1
+
+[Action]
+Description = Updating fingerprint login's copy of polkit's sign-in rules...
+When = PostTransaction
+Exec = /usr/lib/platinum-reality/platinum-fingerprint-login refresh

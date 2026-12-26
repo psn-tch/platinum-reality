@@ -61,7 +61,10 @@ pkexec. Its polkit action is `org.platinumreality.fingerprint.login`, which need
 - **Empty or wrong password at Log In:** the stack waits for a finger. If no finger matches, the
   normal stack fails the password, and faillock counts it as always.
 - **Polkit:** polkit ships its service in `/usr/lib/pam.d`. While fingerprint login is on, a marked
-  copy in `/etc/pam.d/polkit-1` takes its place, and turning it off removes that copy.
+  copy in `/etc/pam.d/polkit-1` takes its place, and turning it off removes that copy. When polkit
+  updates its own file, a pacman hook (`platinum-fingerprint-polkit.hook`, running
+  `platinum-fingerprint-login refresh`) rebuilds the copy from it, so the copy never hides polkit's
+  changes. An administrator's own `/etc/pam.d/polkit-1` (without our header) is left alone.
 - **Marked lines:** every added line ends in `# platinum-fingerprint`, and turning it off removes
   exactly those lines. Each file goes back byte for byte (tested), and pacman keeps the edited
   files across updates, because they are backup files.
