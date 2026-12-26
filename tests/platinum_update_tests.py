@@ -257,6 +257,13 @@ class InstallTests(unittest.TestCase):
                            pacman, NOW, lambda: '0.40-1', lambda p: [], lock)
         self.assertEqual(pacman.calls, [])
 
+    def test_a_hand_installed_version_still_keeps_the_last_signed_release(self):
+        self.install(bundle(self.root / 'one', self.keys))
+        self.install(bundle(self.root / 'two', self.keys, version='0.42-1'), installed='0.41-1')
+        # 0.42-3 was installed with pacman -U, not by Software Update.
+        self.install(bundle(self.root / 'three', self.keys, version='0.43-1'), installed='0.42-3')
+        self.assertEqual(update.package_version(update.kept_package(self.state / 'previous')), '0.42-1')
+
     def test_install_and_restore_share_the_same_update_lock(self):
         folder = bundle(self.root / 'one', self.keys)
         pacman = Pacman()

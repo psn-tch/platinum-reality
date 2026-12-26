@@ -281,7 +281,10 @@ def install(source, report, keyring=KEYRING, state=STATE, run=subprocess.run, no
         # Reserve space for both signed pairs before pacman changes the installed version.
         prepare_kept(package, work / 'current')
         current = kept_package(state / 'current')
-        if (current is not None and package_version(current) == installed
+        # The last signed release this updater installed becomes the previous one, even when what
+        # is installed now came from elsewhere (a hand-installed 0.51-4 over the kept 0.51-1):
+        # otherwise Restore Previous Version offered an older release still (2026-12-26).
+        if (current is not None and package_version(current) != release['version']
                 and gpg_verify(keyring, current, Path(str(current) + '.sig'))):
             prepare_kept(current, work / 'previous')
         snapshot = None
