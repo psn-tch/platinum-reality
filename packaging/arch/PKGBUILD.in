@@ -15,7 +15,18 @@ install=platinum-reality.install
 # package as a whole is distributed under GPL-3.0 terms. The title-bar drawings are MIT
 # (PlatinumWayland); the bundled X11 bridge is MPL-2.0 (xwayland-satellite).
 license=('MIT' 'GPL-3.0-only' 'MPL-2.0')
-depends=('qt6-base' 'qt6-declarative' 'qt6-wayland' 'qt6-svg' 'glib2' 'wayland' 'libxkbcommon' 'pam' 'libglvnd'
+# The desktop uses Qt's private compositor and Quick API, which holds only within the Qt series it
+# was built with (QtPublicDependencyHelpers warns as much). Each such module is pinned to that series:
+# at least the version built against, and below the next series, which waits for a Platinum Dreams
+# built for it (pacman holds that Qt update back; the App Store explains why).
+_qt_series() {
+    local version
+    version=$(pacman -Q "$1" 2>/dev/null | cut -d' ' -f2 | cut -d- -f1)
+    [[ $version =~ ^([0-9]+)\.([0-9]+)\. ]] || { echo "Install $1 to build Platinum Dreams." >&2; return 1; }
+    echo "$1>=$version" "$1<${BASH_REMATCH[1]}.$((BASH_REMATCH[2] + 1))"
+}
+depends=($(_qt_series qt6-base) $(_qt_series qt6-declarative) $(_qt_series qt6-wayland)
+         'qt6-svg' 'glib2' 'wayland' 'libxkbcommon' 'pam' 'libglvnd'
          'systemd-libs' 'dbus' 'python' 'fontconfig' 'xcb-util-cursor'
          # The whole session: its display backend, idle handling and the lock's PAM service;
          # polkit lets logind accept Special ▸ Sleep, Restart and Shut Down from the active session;

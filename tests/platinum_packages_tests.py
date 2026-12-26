@@ -237,6 +237,17 @@ class RefreshTests(unittest.TestCase):
         with self.assertRaisesRegex(packages.PackageError, 'network'):
             packages.refresh_aur(self.cache, opener=opener)
 
+    def test_a_held_back_qt_series_is_explained(self):
+        output = (":: Starting full system upgrade...\n"
+                  "error: failed to prepare transaction (could not satisfy dependencies)\n"
+                  ":: installing qt6-base (6.13.0-1) breaks dependency 'qt6-base<6.13' required by platinum-reality\n")
+        text = packages.explain(output)
+        self.assertIn('Qt 6.13', text)
+        self.assertIn('Nothing was changed', text)
+        # Another package's broken dependency keeps pacman's own words.
+        other = "error: failed to prepare transaction\n:: installing foo (2-1) breaks dependency 'foo<2' required by bar\n"
+        self.assertNotIn('Qt', packages.explain(other))
+
 
 class ChangeTests(unittest.TestCase):
     def setUp(self):

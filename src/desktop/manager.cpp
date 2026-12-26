@@ -3897,6 +3897,25 @@ void NativeManager::openLauncherItem(const QString &link)
     else
         requestOpenDocument(item.absoluteFilePath());
 }
+void NativeManager::noticeQtVersion()
+{
+    // The package pins the Qt series it was built for (packaging/arch/PKGBUILD.in). Within it a newer
+    // Qt can still change what the desktop relies on: Qt 6.12.1 stopped typing in Firefox (update 52).
+    const auto running = QString::fromLatin1(qVersion()), built = QStringLiteral(QT_VERSION_STR);
+    if (running == built)
+        return;
+    qWarning("Qt %s is installed; this desktop was built with Qt %s", qUtf8Printable(running), qUtf8Printable(built));
+    QFile noted(m_profile + "/qt-version-noticed");
+    if (noted.open(QIODevice::ReadOnly) && QString::fromUtf8(noted.read(64)).trimmed() == running)
+        return;
+    noted.close();
+    QSaveFile note(m_profile + "/qt-version-noticed");
+    if (note.open(QIODevice::WriteOnly) && note.write(running.toUtf8()) >= 0)
+        note.commit();
+    emit errorOccurred(QString("Qt %1 was installed after this Platinum Dreams was made for Qt %2. If typing, "
+                               "copying or windows misbehave, check Software Update for a newer Platinum Dreams.")
+                           .arg(running, built));
+}
 void NativeManager::startStartupItems()
 {
     // Once per login: the supervisor's folder for this login keeps the note, so a new desktop

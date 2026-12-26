@@ -423,6 +423,8 @@ class NativeManager final : public QAbstractListModel
     Q_INVOKABLE void openLauncherItem(const QString &link);
     // Once per login (not after Restart Desktop): starts the startup items that are On.
     void startStartupItems();
+    // Once per Qt version: says when the running Qt differs from the one the desktop was built with.
+    void noticeQtVersion();
     QObject *alertSounds() const { return m_alertSounds; }
     QObject *interfaceSounds() const { return m_interfaceSounds; }
     QObject *startupSound() const { return m_startupSound; }

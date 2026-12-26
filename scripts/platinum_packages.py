@@ -376,6 +376,14 @@ def explain(output, removing=False):
         return f'“{match.group(1)}” isn’t installed.'
     if match:
         return f'“{match.group(1)}” is not in the package lists. Choose Update All Software…, then try again.'
+    # The package pins the Qt series it was built for (packaging/arch/PKGBUILD.in): Arch's next series
+    # waits for a Platinum Dreams built for it, and pacman refuses the whole update meanwhile.
+    match = re.search(r"installing (qt6-\S+) \((\d+\.\d+)[^)]*\) breaks dependency '[^']*' required by "
+                      r"platinum-reality", output)
+    if match:
+        return (f'Arch Linux has moved to Qt {match.group(2)}, and this Platinum Dreams is built for an earlier '
+                'Qt. Nothing was changed. Check Software Update for a Platinum Dreams built for it, then '
+                'update again.')
     match = re.search(r"removing (\S+) breaks dependency '[^']*' required by (\S+)", output)
     if match:
         return f'“{match.group(2)}” needs “{match.group(1)}”, so it can’t be removed.'
