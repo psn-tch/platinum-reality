@@ -1214,9 +1214,7 @@ QString NativeManager::pointerOutput() const
 
 qulonglong NativeManager::monitorWindow(const QString &output) const
 {
-    if (m_monitorSelection.contains(output))
-        return m_monitorSelection.value(output);
-    return 0;
+    return m_monitorSelection.value(output);
 }
 
 void NativeManager::updateMonitorContexts()
@@ -1284,13 +1282,13 @@ void NativeManager::updateMonitorContexts()
 
 QVariantMap NativeManager::monitorContext(const QString &output) const
 {
-    const auto window = monitorWindow(output);
+    const auto selection = m_state.windows.find(WindowId{monitorWindow(output)});
+    const auto window = selection == m_state.windows.end() ? 0 : qulonglong(selection->first.value);
     const auto *record = find(window);
+    const auto active = window ? selection->second.application : ApplicationId{};
     QVariantList local;
-    for (const auto &value : applications())
+    for (const auto id : m_state.applications_back_to_front)
     {
-        auto application = value.toMap();
-        const ApplicationId id{application.value("id").toULongLong()};
         const auto &windows = m_state.applications.at(id).windows_back_to_front;
         QVariantList workspaces;
         std::set<std::uint32_t> numbers;
@@ -1305,10 +1303,7 @@ QVariantMap NativeManager::monitorContext(const QString &output) const
             continue;
         for (auto number : numbers)
             workspaces.append(int(number));
-        application["workspaces"] = workspaces;
-        application["onShownWorkspace"] = shown;
-        application["active"] = window && m_state.windows.at(WindowId{window}).application == id;
-        local.append(application);
+        local.append(applicationMenuEntry(id, workspaces, shown, window && active == id));
     }
     return {{"window", window},
             {"broker", QVariant::fromValue(static_cast<QObject *>(m_monitorBrokers.value(output)))},
@@ -1454,6 +1449,19 @@ QString NativeManager::activeApplication() const
                ? m_applicationNames.value(m_state.active.application->value, "Application")
                : "Finder";
 }
+QVariantMap NativeManager::applicationMenuEntry(ApplicationId id, const QVariantList &workspaces,
+                                               bool shown, bool active) const
+{
+    return {{"id", qulonglong(id.value)},
+            {"name", m_applicationNames.value(id.value)},
+            {"icon", applicationIcon(m_applicationIds.key(id))},
+            {"hidden", m_state.applications.at(id).hidden},
+            {"active", active},
+            {"attention", m_wantsAttention.contains(id.value)},
+            {"agent", m_authenticationApplications.contains(id.value)},
+            {"workspaces", workspaces},
+            {"onShownWorkspace", shown}};
+}
 QVariantList NativeManager::applications() const
 {
     QVariantList result;
@@ -1472,15 +1480,7 @@ QVariantList NativeManager::applications() const
         QVariantList workspaces;
         for (const auto number : numbers)
             workspaces.push_back(int(number));
-        result.push_back(QVariantMap{{"id", qulonglong(id.value)},
-                                     {"name", m_applicationNames.value(id.value)},
-                                     {"icon", applicationIcon(m_applicationIds.key(id))},
-                                     {"hidden", m_state.applications.at(id).hidden},
-                                     {"active", m_state.active.application == id},
-                                     {"attention", m_wantsAttention.contains(id.value)},
-                                     {"agent", m_authenticationApplications.contains(id.value)},
-                                     {"workspaces", workspaces},
-                                     {"onShownWorkspace", shown}});
+        result.push_back(applicationMenuEntry(id, workspaces, shown, m_state.active.application == id));
     }
     return result;
 }
@@ -2094,7 +2094,10 @@ void NativeManager::dispatch(Event event)
                             std::holds_alternative<PublishMoveOutline>(result.effects.front());
     m_state = std::move(result.next);
     if (moveChanged && !m_state.move && m_moveSnapshot)
+    {
         m_moveSnapshot->image = {};
+        m_movePreviewVisible = false;
+    }
     if (moveChanged)
         emit windowMoveChanged();
     // Preview motion never changes a client, focus, stacking, menus or persisted placement.
@@ -2692,6 +2695,17 @@ QRect NativeManager::windowMoveRect() const
                        chrome && window->collapsed() ? 23 : window->height() + (chrome ? 27 : 0)));
 }
 qulonglong NativeManager::windowMoveGeneration() const { return m_moveSnapshot->generation; }
+void NativeManager::captureMoveOutline()
+{
+    if (m_movePreviewVisible)
+        return;
+    // The first displaced sample needs four small XOR strips. Clean title-bar
+    // clicks need no framebuffer readback, and the preview is hidden during capture.
+    m_moveSnapshot->image = m_view->grabWindow();
+    m_moveSnapshot->scale = m_view->devicePixelRatio();
+    ++m_moveSnapshot->generation;
+    m_movePreviewVisible = true;
+}
 void NativeManager::beginWindowMove(qulonglong id, QPointF pointer)
 {
     endShellWindowMove(false);
@@ -2701,11 +2715,6 @@ void NativeManager::beginWindowMove(qulonglong id, QPointF pointer)
     activate(id);
     if (!window->active() || m_state.move)
         return;
-    // Snapshot before making the overlay visible. Its four thin strips invert the
-    // captured pixels; removing the overlay restores live rendering without XOR damage.
-    m_moveSnapshot->image = m_view->grabWindow();
-    m_moveSnapshot->scale = m_view->devicePixelRatio();
-    ++m_moveSnapshot->generation;
     m_movePointerOrigin = pointer;
     dispatch(BeginWindowMove{{id}});
 }
@@ -2715,6 +2724,9 @@ void NativeManager::updateWindowMove(QPointF pointer)
     {
         const auto position = effectiveDisplayLayout().reachablePosition(
             (m_shellMoveOrigin + pointer - m_movePointerOrigin).toPoint(), m_shellMoveRect.size());
+        if (position == m_shellMoveRect.topLeft())
+            return;
+        captureMoveOutline();
         m_shellMoveRect.moveTopLeft(position);
         emit windowMoveChanged();
         return;
@@ -2727,7 +2739,11 @@ void NativeManager::updateWindowMove(QPointF pointer)
     const QPoint origin(m_state.move->origin.x, m_state.move->origin.y);
     const auto position = effectiveDisplayLayout().reachablePosition(
         origin + (pointer - m_movePointerOrigin).toPoint(), {window->width(), window->height()});
-    dispatch(UpdateWindowMove{window->identity, {position.x(), position.y()}});
+    if (update_move_preview(m_state, window->identity, {position.x(), position.y()}))
+    {
+        captureMoveOutline();
+        emit windowMoveChanged();
+    }
 }
 void NativeManager::finishWindowMove(qulonglong id, bool commit)
 {
@@ -2745,9 +2761,6 @@ void NativeManager::beginShellWindowMove(QQuickItem *item, QPointF pointer)
     if (!item || item->window() != m_view || !item->isVisible() || !item->parentItem() ||
         shellModal() || menuOpen() || m_nativeDragging || windowMoveActive())
         return;
-    m_moveSnapshot->image = m_view->grabWindow();
-    m_moveSnapshot->scale = m_view->devicePixelRatio();
-    ++m_moveSnapshot->generation;
     m_shellMoveItem = item;
     m_shellMoveOrigin = item->mapToScene(QPointF());
     m_shellMoveRect = QRect(m_shellMoveOrigin.toPoint(), QSize(qRound(item->width()), qRound(item->height())));
@@ -2784,6 +2797,7 @@ void NativeManager::endShellWindowMove(bool commit)
     m_shellMoveItem.clear();
     m_shellMoveRect = {};
     m_moveSnapshot->image = {};
+    m_movePreviewVisible = false;
     if (commit && item && item->parentItem())
     {
         const auto local = item->parentItem()->mapFromScene(position);

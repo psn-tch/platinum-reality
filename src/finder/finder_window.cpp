@@ -22,6 +22,7 @@
 #include <QDBusPendingReply>
 #include <QActionGroup>
 #include <QApplication>
+#include <QCache>
 #include <QCloseEvent>
 #include <QCryptographicHash>
 #include <QDrag>
@@ -187,10 +188,10 @@ class LabelledFileModel final : public QFileSystemModel
     }
     int labelOf(const QString &path) const
     {
-        if (const auto known = m_labels.constFind(path); known != m_labels.cend())
+        if (const auto *known = m_labels.object(path))
             return *known;
         const auto label = FileLabels::label(path, m_profile);
-        m_labels.insert(path, label);
+        m_labels.insert(path, new int(label));
         return label;
     }
     void forget(const QString &path)
@@ -209,10 +210,10 @@ class LabelledFileModel final : public QFileSystemModel
                 if (role == Qt::ForegroundRole)
                     return QColor(FileLabels::color(label));
                 const auto path = filePath(at);
-                if (const auto cached = m_icons.constFind(path); cached != m_icons.cend())
+                if (const auto *cached = m_icons.object(path))
                     return *cached;
                 const auto icon = tinted(QFileSystemModel::data(at, role).value<QIcon>(), QColor(FileLabels::color(label)));
-                m_icons.insert(path, icon);
+                m_icons.insert(path, new QIcon(icon));
                 return icon;
             }
         return QFileSystemModel::data(at, role);
@@ -240,8 +241,9 @@ class LabelledFileModel final : public QFileSystemModel
 
   private:
     QString m_profile;
-    mutable QHash<QString, int> m_labels;
-    mutable QHash<QString, QIcon> m_icons;
+    mutable QCache<QString, int> m_labels{4096};
+    // Four pixmaps per tinted icon, up to about 11 MiB of pixel data per model.
+    mutable QCache<QString, QIcon> m_icons{128};
 };
 
 QPointer<QDrag> activeFileDrag;

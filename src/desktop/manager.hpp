@@ -316,6 +316,7 @@ class NativeManager final : public QAbstractListModel
     Q_PROPERTY(bool shellMenuOpen MEMBER m_shellMenuOpen)
     Q_PROPERTY(bool nativeDragging READ nativeDragging NOTIFY nativeDragChanged)
     Q_PROPERTY(bool windowMoveActive READ windowMoveActive NOTIFY windowMoveChanged)
+    Q_PROPERTY(bool windowMovePreviewVisible READ windowMovePreviewVisible NOTIFY windowMoveChanged)
     Q_PROPERTY(QRect windowMoveRect READ windowMoveRect NOTIFY windowMoveChanged)
     Q_PROPERTY(qulonglong windowMoveGeneration READ windowMoveGeneration NOTIFY windowMoveChanged)
     Q_PROPERTY(QPoint nativeDragPosition READ nativeDragPosition NOTIFY nativeDragChanged)
@@ -489,6 +490,7 @@ class NativeManager final : public QAbstractListModel
     Q_INVOKABLE void finishShellWindowMove(QQuickItem *item, bool commit = true);
     Q_INVOKABLE void clientMovePosition(qulonglong id, int x, int y);
     bool windowMoveActive() const { return m_state.move.has_value() || m_shellMoveItem; }
+    bool windowMovePreviewVisible() const { return m_movePreviewVisible; }
     QRect windowMoveRect() const;
     qulonglong windowMoveGeneration() const;
     Q_INVOKABLE void resizeWindow(qulonglong id, int width, int height);
@@ -691,6 +693,8 @@ class NativeManager final : public QAbstractListModel
     QQuickView *m_view;
     std::size_t currentScreen() const;
     QString windowMonitor(frankenstein::policy::WindowId id) const;
+    QVariantMap applicationMenuEntry(frankenstein::policy::ApplicationId id, const QVariantList &workspaces,
+                                     bool shown, bool active) const;
     qulonglong monitorWindow(const QString &output) const;
     void updateMonitorContexts();
     void selectMenuProvider(MenuBroker *broker, ManagedWindow *active);
@@ -732,6 +736,8 @@ class NativeManager final : public QAbstractListModel
     qulonglong m_clientMoveWindow = 0;
     quint64 m_clientMoveGeneration = 0;
     std::shared_ptr<WindowMoveSnapshot> m_moveSnapshot;
+    bool m_movePreviewVisible = false;
+    void captureMoveOutline();
     QPointer<QQuickItem> m_shellMoveItem;
     QRect m_shellMoveRect;
     QPointF m_shellMoveOrigin;

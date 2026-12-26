@@ -33,7 +33,18 @@ Rectangle {
     Connections {target:manager.battery;function onChanged(){desktop.checkBattery()}
                  Component.onCompleted:desktop.checkBattery()}
     property date clockTime: new Date()
-    Timer {interval:1000;running:true;repeat:true;onTriggered:desktop.clockTime=new Date()}
+    Timer {
+        interval:1000;running:desktop.appearance.clock.visible!==false;repeat:true;triggeredOnStart:true
+        onTriggered: {
+            const now = new Date()
+            const options = desktop.appearance.clock
+            // Sample wall time each second, but refresh the bars only when their text can change.
+            if (options.seconds || options.flash ||
+                    Math.floor(now.getTime()/60000)!==Math.floor(desktop.clockTime.getTime()/60000) ||
+                    now.getTimezoneOffset()!==desktop.clockTime.getTimezoneOffset())
+                desktop.clockTime=now
+        }
+    }
     // The menu bar clock, as Date & Time sets it (AppearanceSettings.clock). Flashing separators
     // are drawn in the menu bar's own colour every other second, so the time never shifts.
     function clockText(time, options, showDate) {
@@ -1704,7 +1715,7 @@ Rectangle {
     }
     Item {
         id: moveOutline;objectName:"window-move-outline";z:9998
-        visible:manager.windowMoveActive;enabled:false
+        visible:manager.windowMovePreviewVisible;enabled:false
         x:manager.windowMoveRect.x;y:manager.windowMoveRect.y
         width:manager.windowMoveRect.width;height:manager.windowMoveRect.height
         // Reference: a two-pixel checker perimeter, every other pixel inverted.

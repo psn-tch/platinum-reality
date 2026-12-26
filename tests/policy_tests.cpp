@@ -1,5 +1,6 @@
 #include "policy/transition.hpp"
 #include <QtTest>
+#include <limits>
 
 using namespace frankenstein::policy;
 namespace
@@ -39,6 +40,30 @@ class PolicyTests : public QObject
 {
     Q_OBJECT
   private slots:
+    void movePreviewMatchesTheFullTransition()
+    {
+        auto s = initial();
+        twoScreens(s);
+        addAppAt(s, 1, 1, {100, 100});
+        addAppAt(s, 2, 2, {2100, 100});
+        dispatch(s, ActivateWindow{{1}});
+        dispatch(s, BeginWindowMove{{1}});
+        const auto before = s;
+        const Point position{2220, 120};
+        const auto expected = transition(before, {before.session, UpdateWindowMove{{1}, position}});
+        QCOMPARE(expected.status, Status::applied);
+        QVERIFY(!update_move_preview(s, {2}, position));
+        QCOMPARE(s, before);
+        QVERIFY(update_move_preview(s, {1}, position));
+        QCOMPARE(s, expected.next);
+        QVERIFY(!update_move_preview(s, {1}, position));
+        auto exhausted = s;
+        exhausted.revision = std::numeric_limits<std::uint64_t>::max();
+        QVERIFY(!update_move_preview(exhausted, {1}, {2230, 125}));
+        QCOMPARE(exhausted.move->preview, position);
+        dispatch(s, EndWindowMove{{1}, true});
+        QCOMPARE(s.windows.at({1}).geometry.position, position);
+    }
     void selectingAWindowKeepsOtherDisplaysStacking()
     {
         auto s = initial();
