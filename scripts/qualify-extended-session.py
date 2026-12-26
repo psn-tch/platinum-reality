@@ -416,4 +416,55 @@ with tempfile.TemporaryDirectory(prefix='platinum-extended-check-') as temporary
                 child.terminate()
                 child.wait(timeout=20)
             (evidence/'manifest.json').write_text(json.dumps(record,indent=2)+'\n')
+    # Lily Hewitt, 2026-12-26: plugged into her TV, the lock screen never showed. Sway shows no
+    # lock on a monitor that arrives while the desktop spans every screen (global fullscreen)
+    # until the supervisor drops and retakes the span under the lock.
+    state_file=evidence/'lock-new-display-session/session.json'
+    desktop_state=evidence/'lock-new-display-desktop-state.json'
+    arguments=[str(evidence/'lock-new-display-session') if a==str(evidence/'primary-save-error-session') else
+               '--shell-argument='+str(desktop_state) if a.startswith('--shell-argument='+str(evidence)) else a
+               for a in arguments]
+    def pixel(output,x,y):
+        capture=subprocess.run(['grim','-t','ppm','-o',output,'-'],check=True,capture_output=True,
+                               env={**environment,'WAYLAND_DISPLAY':current['backend_display']}).stdout
+        fields=capture.split(maxsplit=4)
+        width=int(fields[1])
+        return tuple(fields[4][(y*width+x)*3:(y*width+x)*3+3])
+    with (evidence/'lock-new-display-supervisor.txt').open('wb') as log:
+        child=subprocess.Popen(arguments,env=environment,stdout=log,stderr=subprocess.STDOUT)
+        try:
+            current=wait(lambda:s if (s:=read(state_file)).get('ready') else None)
+            wait(lambda:read(desktop_state).get('windows'))
+            previous=current['display_generation']
+            before={o['name'] for o in session.ipc(Path(current['backend_ipc']),3)}
+            command('create_output')
+            current=wait(lambda:applied_after(previous))
+            tv=next(iter({o['name'] for o in session.ipc(Path(current['backend_ipc']),3)}-before))
+            placed={o['name']:o for o in session.ipc(Path(current['backend_ipc']),3)}
+            assert placed[tv]['active'],'The new display was not used'
+            time.sleep(1)
+            windows=read(desktop_state)['windows']
+            assert send_control('lock')['ok']
+            # The lock's own colour in a corner, and the Log In dialog (440 x 236, centred: wider
+            # than this venue's nested screens) 10 px in from its left edge or the screen's.
+            size=session.ipc(Path(current['backend_ipc']),3)
+            size=next(o['rect'] for o in size if o['name']==tv)
+            wait(lambda:pixel(tv,5,5)==(0x66,0x66,0x99),5)
+            wait(lambda:pixel(tv,max(5,size['width']//2-210),size['height']//2+100)==(0xdd,0xdd,0xdd),5)
+            subprocess.run(['grim','-o',tv,str(evidence/'lock-new-display.png')],check=True,
+                           env={**environment,'WAYLAND_DISPLAY':current['backend_display']})
+            supervisor_log=(evidence/'lock-new-display-session/supervisor.txt').read_text()
+            assert supervisor_log.count('lock: arranged the lock on 3 display(s)')==1
+            checks['lock_shows_on_a_display_plugged_in_during_the_session']=True
+            time.sleep(1)
+            assert read(desktop_state)['windows']==windows,'Arranging under the lock moved desktop windows'
+            assert send_control('resume')['ok']
+            time.sleep(1)
+            assert (evidence/'lock-new-display-session/supervisor.txt').read_text().count('lock: arranged')==1
+            checks['arranging_under_the_lock_keeps_windows_and_runs_only_after_changes']=True
+        finally:
+            if child.poll() is None:
+                child.terminate()
+                child.wait(timeout=20)
+            (evidence/'manifest.json').write_text(json.dumps(record,indent=2)+'\n')
 print('Extended session checks passed:',len(checks),'Evidence:',evidence)

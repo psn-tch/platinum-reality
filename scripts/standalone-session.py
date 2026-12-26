@@ -881,6 +881,32 @@ def nodes(tree):
             yield from nodes(child)
 
 
+def arrange_lock_layers(path, note, arranged=None):
+    """Make Sway show the lock on every monitor while the desktop spans them all.
+
+    Sway 1.12 keeps a newly connected monitor's lock layer in a hidden tree, and places every
+    lock layer at its monitor's position, only when it arranges outputs without a global
+    fullscreen. The spanning desktop is always one, so after the TV was plugged in the lock drew
+    and took the password but never showed on it (Lily Hewitt, 2026-12-26; an undock left it at
+    the old position the same way, 2026-11-10). Dropping and retaking the span arranges them.
+    `arranged` is what an earlier call returned (output id -> position); nothing is done while it
+    still matches. Returns the new arrangement, or None when nothing was done."""
+    places = {node["id"]: [node["rect"]["x"], node["rect"]["y"]] for node in nodes(ipc(path, 4))
+              if node.get("type") == "output" and not node.get("name", "").startswith("__")}
+    if arranged is not None and all(arranged.get(identity) == place for identity, place in places.items()):
+        return None
+    for window in nodes(ipc(path, 4)):
+        identity = window.get("id")
+        if window.get("fullscreen_mode") == 2 and type(identity) is int and identity > 0:
+            ipc(path, 0, f"[con_id={identity}] fullscreen disable")
+            # Sway applies it once the client answers or its 200 ms transaction timeout passes;
+            # retaking it sooner merges the two and nothing is arranged (2026-11-10).
+            time.sleep(0.3)
+            ipc(path, 0, f"[con_id={identity}] fullscreen enable global")
+            note(f"lock: arranged the lock on {len(places)} display(s) under the spanning desktop")
+    return places
+
+
 CURSOR_THEME = "Platinum-MacOS9"
 
 
@@ -1897,6 +1923,18 @@ def run(options):
                 if state.get("locker") == "platinum":
                     state["platinum_lock_failures"] = state.get("platinum_lock_failures", 0) + 1
 
+            lock_layers = None
+
+            def show_lock_everywhere():
+                """Under the lock only: a monitor plugged in (or moved) since the last arrangement
+                would show the desktop instead (arrange_lock_layers). Checked when the lock is
+                ready and while it is held, since monitors return seconds after a wake."""
+                nonlocal lock_layers
+                try:
+                    lock_layers = arrange_lock_layers(backend_ipc, note, lock_layers) or lock_layers
+                except (OSError, ValueError) as error:
+                    note(f"lock: arranging the lock on every display failed: {error}")
+
             def lock(refresh=False):
                 nonlocal locker, next_lock_retry
                 if not refresh and locker and locker.poll() is None and state.get("lock_ready"):
@@ -1934,6 +1972,7 @@ def run(options):
                         state["lock_error"] = "Locker did not secure the display; retrying"
                     else:
                         state.pop("lock_error", None)
+                        show_lock_everywhere()
                     note(f"lock: ready={state['lock_ready']} after {time.monotonic() - started:.3f}s")
                     record()
                     return state["lock_ready"]
@@ -2011,6 +2050,8 @@ def run(options):
                         # out-of-band preference changes that don't generate an output event.
                         next_display_poll = time.monotonic() + (0.25 if awaiting_display else 1)
                     reconcile_lock()
+                    if inspect_displays and state["locked"] and state.get("lock_ready"):
+                        show_lock_everywhere()
                     if idle and idle.poll() is not None:
                         raise RuntimeError("Idle/lock monitor stopped; see idle.txt")
                     if not state["ready"] or (options.experimental_extended and

@@ -5,6 +5,7 @@ Proves from screen captures that the lock covers every output, that a wrong pass
 locker or a killed locker never reveals the desktop, and that only the right password does.
 Passwords go through a disposable PAM directory, typed by a virtual keyboard on the test seat.
 """
+import importlib.util
 import os
 from pathlib import Path
 import select
@@ -17,6 +18,10 @@ import time
 import unittest
 
 BUILD = Path(os.environ.get('FRANKENSTEIN_BUILD_DIR', Path(__file__).resolve().parents[1] / 'build'))
+_spec = importlib.util.spec_from_file_location(
+    'session', Path(__file__).resolve().parents[1] / 'scripts' / 'standalone-session.py')
+session = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(session)
 LOCK_COLOR = (0x66, 0x66, 0x99)
 DIALOG_COLOR = (0xdd, 0xdd, 0xdd)
 PROBE_COLOR = (0x30, 0x60, 0xa0)
@@ -402,6 +407,37 @@ class LockSessionTests(unittest.TestCase):
         self.type('type correct horse')
         self.type('key return')
         self.assertEqual(replacement.wait(15), 0)
+
+    def test_lock_shows_on_monitors_that_arrived_or_moved_under_the_spanning_desktop(self):
+        # Lily Hewitt, 2026-12-26: plugged into her TV, the lock screen never showed (it drew, and
+        # the password worked blind). The Platinum desktop spans every screen as Sway's global
+        # fullscreen. Sway 1.12 keeps a new monitor's lock layer in a hidden tree, and places
+        # every lock layer at its monitor's position, only when it arranges outputs without a
+        # global fullscreen. The session supervisor drops and retakes the span under the lock.
+        self.addCleanup(self.restore_outputs)
+        desktop = '[pid=%d] ' % self.probe.pid
+        self.output(desktop + 'fullscreen enable global')
+        self.addCleanup(lambda: self.output(desktop + 'fullscreen disable'))
+        sway = Path(self.environment['SWAYSOCK'])
+        tv = self.plug(900, 680, 1824)
+        # Unplugging the left screen slides the right one to the origin.
+        self.output('output HEADLESS-1 disable')
+        self.output('output HEADLESS-2 position 0 0')
+        process, reader = self.locker()
+        self.assertTrue(self.ready(reader), 'The lock was not confirmed')
+        arranged = session.arrange_lock_layers(sway, lambda line: None)
+        self.assertEqual(set(arranged), {o['id'] for o in session.nodes(session.ipc(sway, 4))
+                                         if o.get('type') == 'output' and not o['name'].startswith('__')})
+        for output, width, height in ((tv, 900, 680), ('HEADLESS-2', 800, 600)):
+            self.assertTrue(wait(lambda: self.pixel(output, 5, 5) == LOCK_COLOR, 5),
+                            output + ' shows the desktop instead of the lock')
+            self.assertTrue(wait(lambda: self.dialog_shown(output, width, height), 5),
+                            output + ' has no Log In dialog')
+        # Nothing changed since: the span is left alone.
+        self.assertIsNone(session.arrange_lock_layers(sway, lambda line: None, arranged))
+        self.type('type correct horse')
+        self.type('key return')
+        self.assertEqual(process.wait(15), 0)
 
     def test_focused_panel_disappears_but_external_still_accepts_authentication(self):
         # Unlike losing every output, a docked laptop may remove only the

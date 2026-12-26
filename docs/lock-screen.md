@@ -76,6 +76,25 @@ reproduces it: the monitor is unplugged at sleep, the locker is replaced, and th
 back as a new connector. That test failed before the fix. With the fix, the dialog is on every
 screen and the typing is shared.
 
+### A monitor plugged in during the session: no lock at all (2026-12-26)
+
+Lily Hewitt, on her TV: "when im plugged into my tv that i use as a monitor my lock screen will not
+show". lock.txt said the lock covered DP-3 and drew its first frame there. The 2026-11-11 test
+missed it because its window was not the spanning desktop. Sway 1.12 creates each output's
+lock layer in a hidden tree (`root->staging`, `tree/output.c`). It moves the layer into view, and
+to the output's position, only in `arrange_root`'s branch for no global fullscreen
+(`desktop/transaction.c`). The Platinum desktop is always a global fullscreen. So a monitor that
+arrives during the session (the TV after login, or after a wake) never shows the lock. A monitor
+that moves (the one left after an undock) shows it at the old position. That was the 2026-11-10
+hotfix's cause; the hotfix never reached a release.
+
+The supervisor now drops and retakes the span under the lock: `arrange_lock_layers`, once the
+lock is ready and while it is held. It does this only when an output's Sway id or position has
+changed since the last time. `test_lock_shows_on_monitors_that_arrived_or_moved_under_the_spanning_desktop`
+covers both cases and fails on each without the fix. `qualify-extended-session.py` runs the real
+supervisor and desktop: a screen added by `create_output`, then a lock that shows the Log In
+dialog, and the desktop's windows unmoved.
+
 
 - `tests/lock_tests.cpp` (`ctest -R '^lock$'`, offscreen):
   - The PAM stack check (Lily Hewitt's three-deep chain; commented-out, non-auth, `-auth`, cycles,
