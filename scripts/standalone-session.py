@@ -835,6 +835,45 @@ def wait_for_backend_inventory(path):
     return ipc(path, 3, timeout=8)
 
 
+def refresh_powered_displays(backend_ipc, note):
+    """Make Sway reprogram the active outputs after a wake with the lock held."""
+    timeout = 0.5
+    try:
+        outputs = ipc(backend_ipc, 3, timeout=timeout)
+    except (OSError, ValueError) as error:
+        note(f"lock: could not read displays for wake recovery: {error}")
+        return
+
+    names = [output["name"] for output in outputs
+             if output.get("active") is True and output.get("power") is True
+             and not output.get("non_desktop")
+             and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}", output.get("name", ""))]
+    if not names:
+        return
+
+    def set_power(power):
+        # Separate off/on requests make Sway apply two modesets. Within each request,
+        # batch the named outputs so their workspace arrangement is preserved.
+        commands = "; ".join(f"output {name} power {power}" for name in names)
+        try:
+            results = ipc(backend_ipc, 0, commands, timeout=timeout)
+            if len(results) == len(names) and all(result.get("success") for result in results):
+                return True
+            note(f"lock: Sway rejected display power {power} during wake recovery: {results}")
+        except (OSError, ValueError) as error:
+            note(f"lock: display power {power} during wake recovery failed: {error}")
+        return False
+
+    note(f"lock: refreshing display power for {', '.join(names)}")
+    try:
+        if set_power("off"):
+            time.sleep(0.15)
+    finally:
+        # A timeout or partial rejection can still have switched an output off.
+        if not set_power("on"):
+            set_power("on")
+
+
 def nodes(tree):
     yield tree
     for key in ("nodes", "floating_nodes"):
@@ -1930,6 +1969,14 @@ def run(options):
                 if not state.get("lock_ready") and time.monotonic() >= next_lock_retry:
                     lock()
 
+            def refresh_wake_lock():
+                ready = lock(refresh=True)
+                if ready and not parent and locker.poll() is None:
+                    # Qt can draw a new lock frame while the monitor still shows the
+                    # pre-sleep desktop. Reapply the powered outputs with the lock held.
+                    refresh_powered_displays(backend_ipc, note)
+                return ready
+
             # Never listen for the host's sleep/lock events in a nested check.
             if not parent:
                 import shlex
@@ -2003,7 +2050,10 @@ def run(options):
                                 note("lock: Ctrl+Alt+L")
                                 # Also a recovery key for an unresponsive lock UI; a second
                                 # invocation must never require terminating the whole desktop.
-                                lock(refresh=state["locked"])
+                                if state["locked"]:
+                                    refresh_wake_lock()
+                                else:
+                                    lock()
                         else:
                             connection, _ = server.accept()
                             with connection:
@@ -2018,7 +2068,7 @@ def run(options):
                                         ok = lock()
                                     elif command == b"resume\n":
                                         note("lock: after-resume refresh request")
-                                        ok = lock(refresh=True)
+                                        ok = refresh_wake_lock()
                                     elif command == b"energy apply\n" and not state["locked"] and idle is not None:
                                         # Energy Saver saved energy.json: restart swayidle with its times.
                                         stop_owned(idle, group=True)
