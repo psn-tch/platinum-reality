@@ -12,8 +12,9 @@
 #include <cmath>
 #include <utility>
 
-// Event-point mutation is private Qt API. Re-audit before changing this boundary.
-static_assert(QT_VERSION == QT_VERSION_CHECK(6, 12, 0));
+// Event-point mutation is private Qt API. Re-audit before changing this boundary (minor
+// version); patch releases keep private headers (6.12.1 checked 2026-12-26).
+static_assert(QT_VERSION >= QT_VERSION_CHECK(6, 12, 0) && QT_VERSION < QT_VERSION_CHECK(6, 13, 0));
 
 namespace {
 bool contains(QRectF rect, QPointF point)

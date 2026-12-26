@@ -2065,7 +2065,9 @@ class NativeTests : public QObject
         manager.moveWindow(id,850,80);
         QTRY_COMPARE(first(manager,"Pointer Probe").value("x").toInt(),850);
         manager.fillScreen(id,QPointF(1150,90));
-        QTRY_COMPARE(frame().topLeft(),second.topLeft());
+        // Every screen has its own menu bar now, so a fill starts below it on the second too.
+        const QPointF secondFill(second.x(),second.y()+platinumMenuBarHeight);
+        QTRY_COMPARE(frame().topLeft(),secondFill);
         QTRY_COMPARE(first(manager,"Pointer Probe").value("width").toInt(),960);
         QVERIFY(capture(scene.view,"fill-second-monitor.png"));
         manager.fillScreen(id,QPointF(1150,90)); // Again: back where it was.
@@ -2085,12 +2087,12 @@ class NativeTests : public QObject
         manager.moveWindow(id,1200,40);
         QTRY_COMPARE(first(manager,"Pointer Probe").value("x").toInt(),1200);
         manager.fillScreen(id,QPointF(1300,50));
-        QTRY_COMPARE(frame().topLeft(),second.topLeft());
+        QTRY_COMPARE(frame().topLeft(),secondFill);
         QTRY_COMPARE(first(manager,"Pointer Probe").value("width").toInt(),960);
         manager.fillScreen(id,QPointF(1300,50));
         QTRY_COMPARE(first(manager,"Pointer Probe").value("width").toInt(),320);
         QTRY_VERIFY(second.contains(frame()));
-        QCOMPARE(frame().y(),qreal(80-platinumMenuBarHeight));
+        QCOMPARE(frame().y(),qreal(80)); // As far below the second's menu bar as it was below the main's.
         manager.moveWindow(id,850,80);
         QTRY_COMPARE(first(manager,"Pointer Probe").value("x").toInt(),850);
         // The zoom box the same way: zoomed for the screen it was clicked on, moved fully onto it.
