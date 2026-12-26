@@ -81,7 +81,8 @@ bool MirrorTouch::setLayout(const DisplayLayout &layout)
 {
     auto &s = *m_state;
     if (!s.window || s.forwarding || hasActiveContacts() || layout.mode() != DisplayLayout::Mode::Mirror ||
-        QLibraryInfo::version() != QVersionNumber(6, 12, 0)) return false;
+        (QLibraryInfo::version() != QVersionNumber(6, 12, 0) &&
+         QLibraryInfo::version() != QVersionNumber(6, 12, 1))) return false;
     QRectF source;
     QVector<QRectF> pictures;
     for (const auto &output : layout.outputs()) {
