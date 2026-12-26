@@ -4,7 +4,7 @@ Usage: platinum-packages catalog                 (one JSON document: packages, a
        platinum-packages refresh-aur
        platinum-packages install <package>…     (official packages, through pkexec)
        platinum-packages remove <package>…
-       platinum-packages update-all
+       platinum-packages update-all            (repository packages, then AUR if configured)
        platinum-packages install-helper yay|paru (builds it from the AUR; it becomes the one in use)
        platinum-packages use-helper yay|paru     (the installed helper to use)
        platinum-packages install-aur <package>…  (with the helper in use; it asks for the password itself)"""
@@ -61,7 +61,7 @@ def main(arguments):
         elif command in ('install', 'remove') and rest:
             admin([command, *platinum_packages.check_names(rest)])
         elif command == 'update-all' and not rest:
-            admin(['update-all'])
+            platinum_packages.update_all_software(report, admin)
         elif command == 'install-helper' and len(rest) == 1:
             platinum_packages.install_helper(rest[0], report, admin)
         elif command == 'use-helper' and len(rest) == 1:

@@ -11,6 +11,7 @@ import sys
 import tarfile
 import tempfile
 import unittest
+from unittest.mock import Mock, patch
 import urllib.error
 
 HERE = Path(__file__).resolve().parent
@@ -371,6 +372,44 @@ class ChangeTests(unittest.TestCase):
         tool.chmod(0o755)
         with self.assertRaisesRegex(packages.PackageError, 'In Terminal: paru -S aurthing'):
             packages.install_aur(['aurthing'], self.reports.append, 'paru', str(tool))
+
+    def test_update_all_streams_repository_and_aur_steps_in_order(self):
+        self.answer('==> Building aurthing\\n( 1/1) upgrading aurthing\\n')
+        for helper in ('yay', 'paru'):
+            tool = self.root / helper
+            tool.symlink_to(self.pacman)
+
+            def admin(arguments):
+                self.assertEqual(arguments, ['update-all'])
+                self.assertFalse(self.log.exists())
+                self.reports.append({'progress': ':: Starting full system upgrade...'})
+
+            with patch.object(packages, 'aur_helper', return_value=helper), \
+                    patch.dict(os.environ, PATH=f'{self.root}:{os.environ["PATH"]}'):
+                packages.update_all_software(self.reports.append, admin)
+            self.assertTrue(self.calls()[0].startswith('-Sua '))
+            self.assertIn('--sudo pkexec', self.calls()[0])
+            self.assertEqual(self.reports, [
+                {'stage': 'Updating repository packages with pacman'},
+                {'progress': ':: Starting full system upgrade...'},
+                {'stage': f'Updating AUR packages with {helper}', 'repositoryUpdateFinished': True},
+                {'progress': '==> Building aurthing'},
+                {'step': 1, 'steps': 1, 'doing': 'upgrading', 'package': 'aurthing', 'line': '( 1/1) upgrading aurthing'},
+            ])
+            self.log.unlink()
+            self.reports.clear()
+
+    def test_update_all_keeps_repository_result_when_aur_fails(self):
+        with patch.object(packages, 'aur_helper', return_value='yay'), \
+                patch.object(packages, 'run_aur', side_effect=packages.PackageError('build failed')):
+            with self.assertRaisesRegex(packages.PackageError, 'Repository updates finished.*yay.*build failed'):
+                packages.update_all_software(self.reports.append, lambda arguments: None)
+        self.assertTrue(self.reports[-1]['repositoryUpdateFinished'])
+        with patch.object(packages, 'aur_helper') as helper:
+            offline = Mock(side_effect=packages.PackageError('repositories unavailable'))
+            with self.assertRaisesRegex(packages.PackageError, 'repositories unavailable'):
+                packages.update_all_software(self.reports.append, offline)
+            helper.assert_not_called()
 
 
 class HelperTests(unittest.TestCase):

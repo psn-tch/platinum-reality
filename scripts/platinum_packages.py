@@ -394,22 +394,9 @@ def _last_error(output):
 def run_pacman(arguments, report, pacman='/usr/bin/pacman', removing=False):
     """Run pacman without questions, reporting each line and its install/remove steps."""
     command = [pacman, *arguments, '--noconfirm', '--noprogressbar', '--color', 'never']
-    process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
-                               env={'PATH': '/usr/bin:/bin', 'LC_ALL': 'C'})
-    lines = []
-    for line in process.stdout:
-        line = line.rstrip()
-        if not line:
-            continue
-        lines.append(line)
-        step = STEP.match(line)
-        if step:
-            report({'step': int(step.group(1)), 'steps': int(step.group(2)), 'doing': step.group(3),
-                    'package': step.group(4), 'line': line})
-        else:
-            report({'progress': line})
-    if process.wait() != 0:
-        raise PackageError(explain('\n'.join(lines[-60:]), removing))
+    code, output = stream(command, report, env={'PATH': '/usr/bin:/bin', 'LC_ALL': 'C'})
+    if code != 0:
+        raise PackageError(explain(output, removing))
 
 
 def install(names, report, pacman='/usr/bin/pacman'):
@@ -438,17 +425,23 @@ def install_file(path, report, pacman='/usr/bin/pacman'):
 # Changes (the user's helper) ---------------------------------------------------------------------
 
 def stream(command, report, env=None, cwd=None):
-    """Run a program, reporting its output lines. Returns (exit code, the last lines)."""
-    process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
-                               env=env, cwd=cwd)
+    """Stream output and pacman transaction steps, including pacman run by an AUR helper."""
     lines = []
-    for line in process.stdout:
-        line = line.rstrip()
-        if line:
+    with subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                          text=True, errors='replace', env=env, cwd=cwd) as process:
+        for line in process.stdout:
+            line = line.rstrip('\n')
+            if not line.strip():
+                continue
             lines.append(line)
             del lines[:-60]
-            report({'progress': line})
-    return process.wait(), '\n'.join(lines)
+            step = STEP.match(line)
+            if step:
+                report({'step': int(step.group(1)), 'steps': int(step.group(2)), 'doing': step.group(3),
+                        'package': step.group(4), 'line': line})
+            else:
+                report({'progress': line})
+        return process.wait(), '\n'.join(lines)
 
 
 def install_helper(name, report, admin, folder=None, git='git', makepkg='makepkg', config=None):
@@ -481,25 +474,44 @@ def install_helper(name, report, admin, folder=None, git='git', makepkg='makepkg
     choose_helper(name, config)
 
 
-def helper_command(names, helper='yay', program=None):
-    """The helper, answering its own questions; it asks for the administrator's password with pkexec."""
-    # aur/<name>: the AUR package itself, never an official one that provides the same name (yay's
-    # --aur alone still picks those, as pfetch-rs for pfetch showed).
-    targets = ['aur/' + name for name in check_names(names)]
+def aur_options(helper):
+    """Run the helper as the user and let it request admin access with pkexec."""
+    common = ['--noconfirm', '--removemake', '--sudo', 'pkexec', '--color', 'never']
     if helper == 'paru':
-        return [program or 'paru', '-S', '--needed', '--noconfirm', '--skipreview', '--removemake',
-                '--sudo', 'pkexec', '--color', 'never', *targets]
+        return [*common, '--skipreview']
     if helper == 'yay':
-        return [program or 'yay', '-S', '--needed', '--noconfirm', '--answerclean', 'None', '--answerdiff', 'None',
-                '--answeredit', 'None', '--removemake', '--sudo', 'pkexec', '--color', 'never', *targets]
+        return [*common, '--answerclean', 'None', '--answerdiff', 'None', '--answeredit', 'None']
     raise PackageError('No AUR helper is installed. Install yay or paru first.')
 
 
-def install_aur(names, report, helper='yay', program=None):
-    code, output = stream(helper_command(names, helper, program), report)
+def helper_command(names, helper='yay', program=None):
+    # The explicit aur/ prefix selects the AUR package even when a repository provides the same name.
+    targets = ['aur/' + name for name in check_names(names)]
+    return [program or helper, '-S', '--needed', *aur_options(helper), *targets]
+
+
+def run_aur(command, report, helper, terminal_command):
+    code, output = stream(command, report)
     if code != 0:
         if 'One or more PGP signatures could not be verified' in output:
             raise PackageError('Its source code is signed with a key this computer doesn’t know. '
-                               f'In Terminal: {helper} -S ' + ' '.join(names))
+                               f'In Terminal: {terminal_command}')
         raise PackageError(explain(output) if 'error: ' in output else
                            f'{helper} stopped with an error: ' + (output.splitlines() or [''])[-1])
+
+
+def install_aur(names, report, helper='yay', program=None):
+    run_aur(helper_command(names, helper, program), report, helper, f'{helper} -S ' + ' '.join(names))
+
+
+def update_all_software(report, admin):
+    report({'stage': 'Updating repository packages with pacman'})
+    admin(['update-all'])
+    helper = aur_helper()
+    if helper:
+        report({'stage': f'Updating AUR packages with {helper}', 'repositoryUpdateFinished': True})
+        try:
+            # pacman has already synchronized and upgraded the repositories.
+            run_aur([helper, '-Sua', *aur_options(helper)], report, helper, f'{helper} -Sua')
+        except (OSError, PackageError) as problem:
+            raise PackageError(f'Repository updates finished. The AUR update with {helper} failed. {problem}') from problem

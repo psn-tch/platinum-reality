@@ -31,9 +31,9 @@ Open it from the Apple menu ▸ App Store, or from Applications.
   the AUR List. AUR Helper lists yay and paru. The one in use is checked. Choosing another installed
   one switches to it at once. One that isn't installed reads "Install paru…" and offers to install it.
 
-While the App Store is installing or removing something, a line at the bottom says what it is doing,
-with a progress bar. The window doesn't close until it has finished, because pacman must never be
-stopped halfway.
+The Activity window opens when an update starts. Open it again from **Activity…** or **Software ▸ Show
+Activity**. It shows the package managers’ output as it arrives, keeps the recent log, and lets you
+copy it. The main App Store window stays open until the transaction finishes.
 
 ## Questions it asks
 
@@ -44,9 +44,9 @@ other people's code, has Cancel as its default button.
 - **Install from the AUR:** a warning first. Anyone can upload to the AUR and nobody checks the
   packages, so install only software you trust. Cancel is the default.
 - **Remove…:** asks first. Your own documents and settings are kept. Cancel is the default.
-- **Update / Update All Software…:** asks first. Arch updates everything together, because updating one
-  package on its own can break the others. So Update on an official package updates all software.
-  Update on an AUR package rebuilds just that package with the AUR helper in use.
+- **Update / Update All Software…:** asks first. Updates to repository packages start with a full
+  `pacman -Syu`, followed by AUR updates if yay or paru is installed. Update on an AUR package rebuilds
+  that package with the selected helper.
 - **Install yay or paru…** (AUR Packages, before either is installed): asks which, with Cancel, paru
   and yay (the default). It installs git and base-devel, then builds `yay-bin` or `paru-bin` from the
   AUR. After that, the App Store downloads the AUR list straight away.
@@ -96,7 +96,8 @@ The window (`src/appstore/`) never runs pacman itself. It runs one helper:
     the cache folder, and asks for its package to be installed. Then it deletes the build folder and
     makes that helper the one in use.
   - **`use-helper yay|paru`** switches to another installed helper.
-  - **`install`, `remove`, `update-all`** pass straight to the administrator helper.
+  - **`install`, `remove`** pass to the administrator helper. **`update-all`** runs the administrator's
+    repository update first, then runs the selected AUR helper with `-Sua` as the user.
 - **`/usr/lib/platinum-reality/platinum-packages-admin`** runs through pkexec. Its polkit action is
   `org.platinumreality.packages.manage`, `auth_admin_keep`, so installing an AUR helper asks only once. It runs
   only:

@@ -79,6 +79,12 @@ void ActivityWindow::line(const QString &text)
         bar->setValue(bar->maximum());
 }
 
+void ActivityWindow::stage(const QString &text)
+{
+    heading(text + "…");
+    m_progress->setRange(0, 0);
+}
+
 void ActivityWindow::progress(int step, int steps)
 {
     if (step > 0 && steps > 0)

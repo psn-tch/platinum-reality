@@ -19,12 +19,14 @@ class PackageClient final : public QObject
     bool loading() const { return m_catalog.state() != QProcess::NotRunning; }
     // The packages pacman installed, upgraded or removed during the last change.
     QStringList touched() const { return m_touched; }
+    bool repositoryUpdateFinished() const { return m_repositoryUpdateFinished; }
 
   signals:
     void catalogLoaded(const Catalog &catalog);
     void catalogFailed(const QString &error);
     // step and steps are -1 when the line is not one of pacman's numbered steps.
     void progress(const QString &text, int step, int steps);
+    void stageChanged(const QString &text);
     // Every line of a change as the programs wrote it (pacman, the AUR helper, makepkg), for Activity.
     void output(const QString &line);
     // ok, or the reason it failed; cancelled when the password box was dismissed.
@@ -37,5 +39,6 @@ class PackageClient final : public QObject
     QByteArray m_pending;
     QString m_error;
     bool m_cancelled = false, m_reload = false;
+    bool m_repositoryUpdateFinished = false;
     QStringList m_touched;
 };

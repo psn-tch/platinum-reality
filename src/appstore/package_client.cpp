@@ -79,6 +79,7 @@ bool PackageClient::run(const QStringList &arguments)
     m_pending.clear();
     m_error.clear();
     m_cancelled = false;
+    m_repositoryUpdateFinished = false;
     m_touched.clear();
     m_change.start(m_helper, arguments);
     return true;
@@ -112,6 +113,13 @@ void PackageClient::readChange()
         {
             m_cancelled = true;
             emit output("Cancelled: the password wasn’t given.");
+        }
+        else if (message.contains("stage"))
+        {
+            const auto text = message.value("stage").toString();
+            m_repositoryUpdateFinished |= message.value("repositoryUpdateFinished").toBool();
+            emit output("==> " + text);
+            emit stageChanged(text);
         }
         else if (message.contains("step"))
         {

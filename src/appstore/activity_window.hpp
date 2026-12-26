@@ -14,6 +14,7 @@ class ActivityWindow final : public QWidget
   public:
     explicit ActivityWindow(QWidget *parent = nullptr);
     void begin(const QString &doing);
+    void stage(const QString &text);
     void line(const QString &text);
     void progress(int step, int steps);
     void finish(bool ok, const QString &error, bool cancelled);

@@ -220,6 +220,11 @@ AppStoreWindow::AppStoreWindow(PackageClient *client, QWidget *parent)
     });
     connect(m_client, &PackageClient::progress, this, &AppStoreWindow::changeProgress);
     connect(m_client, &PackageClient::output, m_activity, &ActivityWindow::line);
+    connect(m_client, &PackageClient::stageChanged, this, [this](const QString &text) {
+        m_activity->stage(text);
+        m_status->setText(text + "…");
+        m_progress->setRange(0, 0);
+    });
     connect(m_client, &PackageClient::finished, this, &AppStoreWindow::changeFinished);
 
     m_showItems.append({"All Applications", CatalogModel::Applications, {}});
@@ -596,7 +601,10 @@ void AppStoreWindow::update()
         return;
     m_keepSelected = p->name;
     if (p->fromAur())
-        start({"install-aur", p->name}, "Updating " + p->name);
+    {
+        if (start({"install-aur", p->name}, "Updating " + p->name))
+            showActivity();
+    }
     else
         // Arch updates everything together: one package on its own can break the others.
         updateAll();
@@ -632,12 +640,16 @@ void AppStoreWindow::updateAll()
 {
     if (m_client->busy())
         return;
+    const auto helper = m_model->catalog().aurHelper;
+    auto detail = QString("Install available updates from your configured software repositories.");
+    if (!helper.isEmpty())
+        detail += " Then " + helper + " will check and build updates for your installed AUR packages.";
     if (!ask("Update all software?",
-             "Every program, and the system itself, is brought up to date from Arch Linux. This can take a while; "
-             "keep the computer on until it finishes.",
+             detail + " This can take a while. Keep the computer on until it finishes.",
              "Update", false))
         return;
-    start({"update-all"}, "Updating all software");
+    if (start({"update-all"}, "Updating all software"))
+        showActivity();
 }
 
 void AppStoreWindow::installHelper(const QString &name)
@@ -727,12 +739,12 @@ void AppStoreWindow::changeFinished(bool ok, const QString &error, bool cancelle
         // The list is what was asked for: show it, keeping any search.
         if (doing == "Downloading the AUR list")
             showAurPackages();
-        if (needsRestart(touched))
-            alert("Restart the computer to finish updating.",
-                  "Some of the system's own software was updated. It is used from the next restart.");
     }
     else if (!cancelled)
         alert(doing.isEmpty() ? "The change could not be made." : doing + " didn’t work.", error);
+    if ((ok || m_client->repositoryUpdateFinished()) && needsRestart(touched))
+        alert("Restart the computer to finish updating.",
+              "Some of the system's own software was updated. It is used from the next restart.");
     m_client->loadCatalog();
 }
 

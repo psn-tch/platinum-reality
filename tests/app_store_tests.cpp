@@ -93,6 +93,7 @@ class AppStoreTests final : public QObject
         QFile::remove(path("log"));
         QFile::remove(path("fail"));
         QFile::remove(path("pause"));
+        QFile::remove(path("pause-aur"));
     }
 
     void classicSizes()
@@ -372,8 +373,39 @@ class AppStoreTests final : public QObject
         window.m_primary->click();
         QCOMPARE(window.lastQuestion(), QString("Update all software?"));
         QTRY_VERIFY(log().contains("update-all"));
+        QTRY_VERIFY(window.m_activity->isVisible());
+        QTRY_VERIFY(window.m_activity->text().contains("==> Updating repository packages with pacman"));
         QTRY_COMPARE(window.lastAlert().section('\n', 0, 0), QString("Restart the computer to finish updating."));
         QTRY_COMPARE(window.m_count->text(), QString("0 updates"));
+    }
+
+    void showsPacmanAndYayInTheSameUpdateActivity()
+    {
+        write(path("catalog.json"),
+              fixture("catalog.json").replace(R"("aurHelper": "", "aurHelpers": [])",
+                                              R"("aurHelper": "yay", "aurHelpers": ["yay"])"));
+        PackageClient client(path("platinum-packages"));
+        AppStoreWindow window(&client);
+        window.show();
+        QTRY_COMPARE(window.m_model->catalog().aurHelper, QString("yay"));
+        write(path("pause-aur"), "");
+        window.setTestAnswers({true});
+        window.m_updateAllAction->trigger();
+        auto *heading = window.m_activity->findChild<QLabel *>("appStoreActivityHeading");
+        const bool showedYay = QTest::qWaitFor([&] {
+            return window.m_activity->isVisible() && heading->text() == "Updating AUR packages with yay…" &&
+                   window.m_activity->text().contains("==> Starting build for aurthing");
+        });
+        const int maximum = window.m_activity->findChild<QProgressBar *>("appStoreActivityProgress")->maximum();
+        const auto partial = window.m_activity->text();
+        if (showedYay)
+            snap(window.m_activity, "update-activity");
+        QFile::remove(path("pause-aur"));
+        QVERIFY(showedYay);
+        QCOMPARE(maximum, 0);
+        QVERIFY(partial.contains("==> Updating repository packages with pacman\n(1/1) upgrading linux\n"
+                                 "==> Updating AUR packages with yay\n==> Starting build for aurthing"));
+        QTRY_VERIFY(window.m_activity->text().contains("(1/1) upgrading aurthing\n— Updating all software: finished."));
     }
 
     void withoutTheAppCatalogItOffersToInstallIt()
