@@ -113,7 +113,10 @@ def erase_buttons(guest,words):
     lines=[w for w in words if gui.normalized(w['text']) and w['y']>title['y']+8 and w['y']<430 and w['x']>=230]
     if not lines:raise RuntimeError('Erase question text not read; no erase click sent')
     last=max(w['y']+w['h'] for w in lines);right=max(w['x']+w['w'] for w in lines)
-    return gui.capture(guest,'gui-11-erase-buttons',region=(right-210,last+20,240,30),psm='11')
+    # A taller band: the question's "last line" can already be the buttons' own labels (update 57 image,
+    # 2026-12-30: the crop fell 45 px below them). pair() still requires one aligned Cancel/Erase row.
+    top=max(0,last-50)
+    return gui.capture(guest,'gui-11-erase-buttons',region=(right-240,top,270,min(90,800-top)),psm='11')
 
 
 def occupied_path_pixels(guest,receipt):
