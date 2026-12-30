@@ -332,7 +332,7 @@ install(TARGETS frankenstein-style LIBRARY DESTINATION "${PLATINUM_LIBDIR}/plugi
 install(PROGRAMS "${CMAKE_CURRENT_BINARY_DIR}/platinum-reality" "${CMAKE_CURRENT_BINARY_DIR}/platinum-dreams"
         DESTINATION "${CMAKE_INSTALL_BINDIR}")
 install(FILES scripts/session_support.py DESTINATION "${PLATINUM_LIBDIR}")
-install(FILES scripts/game_mode.py DESTINATION "${PLATINUM_LIBDIR}")
+install(FILES scripts/game_mode.py scripts/game_library.py DESTINATION "${PLATINUM_LIBDIR}")
 # The whole session, from a login screen: the supervisor and its entry in wayland-sessions.
 install(PROGRAMS "${CMAKE_CURRENT_BINARY_DIR}/platinum-reality-session" "${CMAKE_CURRENT_BINARY_DIR}/platinum-dreams-session" DESTINATION "${CMAKE_INSTALL_BINDIR}")
 install(FILES scripts/standalone-session.py DESTINATION "${PLATINUM_LIBDIR}")
@@ -537,6 +537,7 @@ if(BUILD_TESTING)
     add_test(NAME lock-session COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/tests/lock_session_tests.py)
     add_test(NAME restart-desktop COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/tests/restart_desktop_tests.py)
     add_test(NAME game-mode COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/tests/game_mode_tests.py)
+    add_test(NAME game-library COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/tests/game_library_tests.py)
     set_tests_properties(restart-desktop PROPERTIES ENVIRONMENT "FRANKENSTEIN_BUILD_DIR=${CMAKE_CURRENT_BINARY_DIR};TMPDIR=/tmp")
     set_tests_properties(lock-session PROPERTIES ENVIRONMENT "FRANKENSTEIN_BUILD_DIR=${CMAKE_CURRENT_BINARY_DIR}"
                          TIMEOUT 120)
