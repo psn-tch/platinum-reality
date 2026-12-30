@@ -14,7 +14,10 @@ gui=importlib.util.module_from_spec(spec);spec.loader.exec_module(gui)
 # (psn_tch -> Lily Hewitt); the pages, buttons and their geometry are the same code.
 # Update 50 6a6bfbb: 510e319 moved Encrypt Disk from the Options… dialog onto the Destination page,
 # unchecked unless chosen; the footer's Select/Continue/Start and the later pages are unchanged.
-NATIVE='6a6bfbb8eb3dddb921b4a3cd2d628674623954cd'
+# Update 57 464ef44: since 6a6bfbb src/installer changed only text (the Platinum Dreams name, a note that
+# the startup and login passwords are separate) and counts password length in code points; the pages,
+# buttons and their geometry are the same code.
+NATIVE='464ef44144dceed1f75a84c754991cf890a2d7bb'
 FULL=(70,60,1050,650)
 # Measured on the actual update37 image (install-20261107T045614Z, gui-01-welcome): the default
 # button's label spans x 569-620, y 462-471 inside a ring at x 553-637, y 455-480. Read the
