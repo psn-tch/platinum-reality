@@ -13,6 +13,7 @@
 #include "fingerprints.hpp"
 #include "camera_switch.hpp"
 #include "startup_disk.hpp"
+#include "speech.hpp"
 #include "system_sounds.hpp"
 #include "startup_items.hpp"
 #include "locale_settings.hpp"
@@ -291,6 +292,8 @@ class NativeManager final : public QAbstractListModel
     Q_PROPERTY(QObject *camera READ camera CONSTANT)
     // Startup Disk (docs/startup-disk.md).
     Q_PROPERTY(QObject *startupDisk READ startupDisk CONSTANT)
+    // Speech and Talking Alerts (docs/speech.md).
+    Q_PROPERTY(QObject *speech READ speech CONSTANT)
     // Sound ▸ Alert Sounds ▸ Mac sounds only (docs/alert-sounds.md).
     Q_PROPERTY(QObject *systemSounds READ systemSounds CONSTANT)
     // Extensions Manager: the programs that start at login (startup_items.hpp).
@@ -405,6 +408,7 @@ class NativeManager final : public QAbstractListModel
     QObject *fingerprints() const { return m_fingerprints; }
     QObject *camera() const { return m_camera; }
     QObject *startupDisk() const { return m_startupDisk; }
+    QObject *speech() const { return m_speech; }
     QObject *systemSounds() const { return m_systemSounds; }
     QObject *startupItems() const { return m_startupItems; }
     QObject *localeSettings() const { return m_localeSettings; }
@@ -741,6 +745,7 @@ class NativeManager final : public QAbstractListModel
     FingerprintService *m_fingerprints = nullptr;
     CameraSwitch *m_camera = nullptr;
     StartupDisk *m_startupDisk = nullptr;
+    Speech *m_speech = nullptr;
     SystemSounds *m_systemSounds = nullptr;
     StartupItems *m_startupItems = nullptr;
     LocaleSettings *m_localeSettings = nullptr;

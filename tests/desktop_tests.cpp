@@ -21,6 +21,7 @@
 #include "desktop/printer_selector.hpp"
 #include "desktop/camera_switch.hpp"
 #include "desktop/startup_disk.hpp"
+#include "desktop/speech.hpp"
 #include "desktop/system_sounds.hpp"
 #include "desktop/startup_items.hpp"
 #include "desktop/keychain_service.hpp"
@@ -3997,6 +3998,125 @@ class DesktopTests : public QObject
         QVERIFY(view.grabWindow().save(QCoreApplication::applicationDirPath() + "/artifacts/sound-alerts.png"));
         QTest::keyClick(&view, Qt::Key_Escape);
         QTRY_VERIFY(!panel->property("visible").toBool());
+    }
+    // Speech (Lily Hewitt, 2026-12-30), over a stand-in espeak-ng that writes down what it is asked to
+    // say: espeak-ng's named variants are the voices in the person's language; the speaker button
+    // says the sample; Talking Alerts says the phrase and the alert's text once the wait is over, and
+    // nothing for an alert closed before then. The choices are saved.
+    void speechSpeaksTheVoiceAndTalkingAlerts()
+    {
+        QTemporaryDir root;
+        QVERIFY(root.isValid());
+        const auto said = root.filePath("said");
+        QFile program(root.filePath("espeak-ng"));
+        QVERIFY(program.open(QIODevice::WriteOnly));
+        program.write("#!/usr/bin/python3\nimport sys\n"
+                      "if sys.argv[1:] == ['--voices']:\n"
+                      "    print('Pty Language       Age/Gender VoiceName          File                 Other Languages')\n"
+                      "    print(' 2  en-gb           --/M      English_(Great_Britain) gmw/en               (en 2)')\n"
+                      "    print(' 2  en-us           --/M      English_(America)  gmw/en-US            (en 3)')\n"
+                      "elif sys.argv[1:] == ['--voices=variant']:\n"
+                      "    print('Pty Language       Age/Gender VoiceName          File                 Other Languages')\n"
+                      "    for name in ('Annie', 'Mr_Serious', 'fast_test', 'Benjamin', '../bad'):\n"
+                      "        print(' 5  variant         --/F      %s  !v/%s' % (name, name))\n"
+                      "else:\n"
+                      "    open(" + QJsonDocument(QJsonArray{said}).toJson(QJsonDocument::Compact).mid(1).chopped(1) +
+                      ", 'a').write(' '.join(sys.argv[1:]) + '\\n')\n");
+        program.close();
+        QVERIFY(program.setPermissions(program.permissions() | QFile::ExeOwner));
+        const auto lines = [&] {
+            QFile file(said);
+            return file.open(QIODevice::ReadOnly) ? QString::fromUtf8(file.readAll()).split('\n', Qt::SkipEmptyParts) : QStringList();
+        };
+        {
+            Speech speech(root.filePath("profile"), program.fileName(), "en_US.UTF-8");
+            QVERIFY(speech.available());
+            QStringList names;
+            for (const auto &voice : speech.voices()) names << voice.toMap().value("name").toString();
+            QCOMPARE(names, (QStringList{"Standard", "Annie", "Benjamin", "Mr Serious"}));
+            speech.sample();
+            QTRY_VERIFY(!speech.speaking() && lines().size() == 1);
+            QCOMPARE(lines().last(), QString("-v en-us -s 175 -- Isn't it nice to have a computer that will talk to you?"));
+            speech.setVoice("Annie");
+            speech.setRate(250);
+            speech.setVoice("../bad");
+            QCOMPARE(speech.voice(), QString("Annie"));
+            // Talking Alerts: 9.2.2's defaults, Next in the list and the alert's text after 10 seconds.
+            QVERIFY(speech.speakPhrase() && speech.speakText());
+            QCOMPARE(speech.wait(), 10);
+            QCOMPARE(speech.alertSpeech("The disk is full."), QString("Alert! The disk is full."));
+            QCOMPARE(speech.alertSpeech("The disk is full."), QString("Attention! The disk is full."));
+            speech.setTalkingAlerts(true, "Hey!", true, 0);
+            QObject closedSoon, staysOpen;
+            speech.setTalkingAlerts(true, "Hey!", true, 1);
+            speech.alertOpened(&closedSoon, "Never said.");
+            speech.alertClosed(&closedSoon);
+            speech.alertOpened(&staysOpen, "Forget \u201chome\u201d?");
+            QTRY_VERIFY_WITH_TIMEOUT(lines().size() == 2, 4000);
+            QTRY_VERIFY(!speech.speaking());
+            QCOMPARE(lines().last(), QString::fromUtf8("-v en-us+Annie -s 250 -- Hey! Forget \u201chome\u201d?"));
+            speech.setTalkingAlerts(false, "Hey!", false, 1);
+            speech.alertOpened(&staysOpen, "Off: never said.");
+            QTest::qWait(1300);
+            QCOMPARE(lines().size(), 2);
+        }
+        Speech reopened(root.filePath("profile"), program.fileName(), "en_US.UTF-8");
+        QCOMPARE(reopened.voice(), QString("Annie"));
+        QCOMPARE(reopened.rate(), 250);
+        QVERIFY(!reopened.speakPhrase() && !reopened.speakText());
+        QCOMPARE(reopened.phrase(), QString("Hey!"));
+        // Without espeak-ng the panel says so, and nothing is spoken.
+        Speech absent(root.filePath("profile"), root.filePath("missing"), "en_US.UTF-8");
+        QVERIFY(!absent.available());
+        absent.sample();
+        QVERIFY(!absent.speaking());
+    }
+    // The Speech panel and an alert: the panel's pages, and a real Platinum alert spoken by Talking Alerts.
+    void speechPanelAndATalkingAlert()
+    {
+        QTemporaryDir root;
+        QVERIFY(root.isValid());
+        const auto said = root.filePath("said");
+        QFile program(root.filePath("espeak-ng"));
+        QVERIFY(program.open(QIODevice::WriteOnly));
+        program.write("#!/bin/sh\ncase \"$1\" in --voices*) exit 0;; esac\nprintf '%s\\n' \"$*\" >> '" + said.toUtf8() + "'\n");
+        program.close();
+        QVERIFY(program.setPermissions(program.permissions() | QFile::ExeOwner));
+        const QByteArray previous = qgetenv("FRANKENSTEIN_SPEECH_PROGRAM");
+        const auto restore = qScopeGuard([&] { qputenv("FRANKENSTEIN_SPEECH_PROGRAM", previous); });
+        qputenv("FRANKENSTEIN_SPEECH_PROGRAM", program.fileName().toUtf8());
+        QQuickView view;
+        view.resize(1120, 760);
+        NativeManager manager(nullptr, &view, root.filePath("ws"), root.filePath("desktop-profile"), {});
+        auto *speech = qobject_cast<Speech *>(manager.speech());
+        QVERIFY(speech && speech->available());
+        speech->setTalkingAlerts(true, "Excuse me!", true, 0);
+        view.rootContext()->setContextProperty("manager", &manager);
+        view.setSource(QUrl("qrc:/desktop/src/desktop/Desktop.qml"));
+        QVERIFY(view.status() != QQuickView::Error);
+        const auto clearView = qScopeGuard([&] { view.setSource({}); });
+        view.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&view));
+        auto *panel = view.rootObject()->findChild<QObject *>("speech-panel");
+        QVERIFY(panel);
+        QVERIFY(QMetaObject::invokeMethod(view.rootObject(), "dispatchShellCommand", Q_ARG(QVariant, "speech"), Q_ARG(QVariant, QVariant())));
+        QTRY_VERIFY(panel->property("opened").toBool());
+        QVERIFY(view.grabWindow().save(QCoreApplication::applicationDirPath() + "/artifacts/speech-voice.png"));
+        QVERIFY(panel->setProperty("page", "alerts"));
+        QTest::qWait(50);
+        QVERIFY(view.grabWindow().save(QCoreApplication::applicationDirPath() + "/artifacts/speech-alerts.png"));
+        // A real alert: Forget Network, spoken at once (wait 0) with its text.
+        auto *dialog = view.rootObject()->findChild<QObject *>("wifi-forget-dialog");
+        QVERIFY(dialog);
+        QVERIFY(dialog->setProperty("name", "Home"));
+        QVERIFY(QMetaObject::invokeMethod(dialog, "open"));
+        QFile file(said);
+        QTRY_VERIFY(file.exists() && file.size() > 0);
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        const auto spoken = QString::fromUtf8(file.readAll());
+        QVERIFY2(spoken.contains("Excuse me! Forget \u201cHome\u201d? This computer will stop joining it"), qPrintable(spoken));
+        QVERIFY2(!spoken.contains("Cancel"), qPrintable(spoken));
+        QVERIFY(QMetaObject::invokeMethod(dialog, "close"));
     }
     // Startup Disk (Lily Hewitt, 2026-12-30), over a stand-in helper that keeps the boot menu in a file:
     // the systems with their versions, the default highlighted; clicking another makes it the default,

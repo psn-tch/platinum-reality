@@ -48,6 +48,7 @@ checkdepends=('gtk3' 'gtk4' 'python-gobject' 'imagemagick' 'plasma-integration')
 optdepends=('archlinux-appstream-data: application names, pictures and categories in the App Store (it offers to install it)'
             'qt6-multimedia-ffmpeg: Snapshot, pictures with the camera (it says so when missing)'
             'v4l-utils: Snapshot with older webcams such as the PS2 EyeToy'
+            'espeak-ng: Speech control panel and Talking Alerts'
             'gamescope: Game Mode (Special menu), a game alone on the screen'
             'gamemode: the Feral GameMode option in Game Mode'
             'mangohud: the performance overlay in Game Mode'

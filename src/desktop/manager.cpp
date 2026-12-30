@@ -176,6 +176,9 @@ NativeManager::NativeManager(QWaylandQuickCompositor *c, QQuickView *v, QString 
     m_startupDisk = new StartupDisk(hostCamera ? QCoreApplication::applicationDirPath() + "/platinum-startup-disk"
                                                : qEnvironmentVariable("FRANKENSTEIN_STARTUP_DISK_HELPER"),
                                     hostCamera ? QStringList{"pkexec"} : QStringList(), this);
+    // Speech: espeak-ng in a real session; tests name a stand-in, so no test speaks aloud.
+    m_speech = new Speech(m_profile, hostCamera ? QStringLiteral("espeak-ng") : qEnvironmentVariable("FRANKENSTEIN_SPEECH_PROGRAM"),
+                          {}, this);
     // Extensions Manager. Tests name their own folders, so no test reads or starts the host's items.
     {
         const auto system = QProcessEnvironment::systemEnvironment();
@@ -1679,7 +1682,8 @@ QUrl NativeManager::applicationIcon(QString identity, int size) const
         {"shell:quick-controls", {"quick-controls", "preferences-system"}},
         {"shell:software-update", {"software-update", "system-software-update"}},
         {"shell:sound", {"sound", "preferences-desktop-sound"}},
-        {"shell:startup-disk", {"startup-disk", "drive-harddisk"}}
+        {"shell:startup-disk", {"startup-disk", "drive-harddisk"}},
+        {"shell:speech", {"speech", "preferences-desktop-text-to-speech"}}
     };
     QImage image;
     const auto known = classic.constFind(identity);

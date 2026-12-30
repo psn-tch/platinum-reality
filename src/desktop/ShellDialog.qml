@@ -106,7 +106,27 @@ Dialog {
     onAboutToShow: inputToken = sessionManager.beginShellModal()
     Connections {
         target: dialog
-        function onOpened() { if (dialog.alertSound && dialog.sessionManager.alertSounds) dialog.sessionManager.alertSounds.play() }
+        function onOpened() {
+            if (dialog.alertSound && dialog.sessionManager.alertSounds) dialog.sessionManager.alertSounds.play()
+            // Talking Alerts (Speech): said after the wait if the alert is still open then.
+            if (dialog.alertSound && dialog.sessionManager.speech)
+                dialog.sessionManager.speech.alertOpened(dialog, dialog.spokenText())
+        }
     }
-    onClosed: releaseInput()
+    // What Talking Alerts says: the alert's title and every line of text shown in it.
+    function spokenText() {
+        const lines = []
+        const visit = function(item) {
+            if (!item || !item.visible) return
+            if (item.text !== undefined && typeof item.text === "string" && item.text !== "" && item.font !== undefined
+                    && !(item instanceof AbstractButton)) lines.push(item.text)
+            for (let i = 0; i < item.children.length; ++i) visit(item.children[i])
+        }
+        visit(contentItem)
+        return lines.join(". ")
+    }
+    onClosed: {
+        releaseInput()
+        if (sessionManager.speech) sessionManager.speech.alertClosed(dialog)
+    }
 }
