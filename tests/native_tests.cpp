@@ -11775,6 +11775,27 @@ class NativeTests : public QObject
         const auto previousData = qgetenv("XDG_DATA_HOME");
         qputenv("XDG_DATA_HOME", data.path().toUtf8());
         const auto restoreData = qScopeGuard([&] { qputenv("XDG_DATA_HOME", previousData); });
+        // Stand-ins, so no picture shows this computer's boot menu, and Speech lists voices without
+        // speaking: a boot menu with Platinum Reality alone, and espeak-ng's named voices.
+        const auto standIn = [&](const QString &name, const QByteArray &script) {
+            QFile file(temporary.filePath(name));
+            if (!file.open(QIODevice::WriteOnly)) return QString();
+            file.write(script);
+            file.close();
+            file.setPermissions(file.permissions() | QFile::ExeOwner);
+            return file.fileName();
+        };
+        const auto previousHelpers = std::pair{qgetenv("FRANKENSTEIN_STARTUP_DISK_HELPER"), qgetenv("FRANKENSTEIN_SPEECH_PROGRAM")};
+        const auto restoreHelpers = qScopeGuard([&] {
+            qputenv("FRANKENSTEIN_STARTUP_DISK_HELPER", previousHelpers.first);
+            qputenv("FRANKENSTEIN_SPEECH_PROGRAM", previousHelpers.second);
+        });
+        qputenv("FRANKENSTEIN_STARTUP_DISK_HELPER", standIn("platinum-startup-disk",
+            "import json\nprint(json.dumps({'entries': [{'id': 'platinum-reality.efi', 'title': 'Platinum Reality',\n"
+            "    'version': '7.3.11-arch1-2', 'default': True, 'current': True}]}))\n").toUtf8());
+        qputenv("FRANKENSTEIN_SPEECH_PROGRAM", standIn("espeak-ng",
+            "#!/bin/sh\n[ \"$1\" = --voices=variant ] || exit 0\necho 'Pty Language Age/Gender VoiceName File'\n"
+            "for v in Annie Benjamin Linda Mr_Serious Steph; do echo \" 5 variant --/F $v !v/$v\"; done\n").toUtf8());
         NativeScene scene;
         QVERIFY(scene.show());
         auto &manager = *scene.manager;
@@ -11894,10 +11915,31 @@ class NativeTests : public QObject
         // Control Panels: one window, each panel restyled after its 9.2.2 original.
         auto *panels = visualItem(scene.view.contentItem(), "control-panels-window");
         QVERIFY(panels);
-        // Not Network: it lists this computer's own addresses.
-        for (const auto *panel : {"appearance", "sound", "monitors", "general", "date-time", "energy",
-                                  "desktop-picture", "fingerprints", "keyboard", "mouse", "bluetooth"})
+        // Two saved locations for Location Manager, with stand-in networks' names.
+        auto *locations = qobject_cast<Locations *>(manager.locations());
+        QVERIFY(locations);
+        for (const auto &[name, network, volume] : {std::tuple{"Home", "Home", 45}, std::tuple{"Living Room TV", "Home 5G", 70}})
         {
+            QVERIFY(locations->create(name));
+            QVERIFY(locations->setSetting(name, "network", QVariantMap{{"name", network}}));
+            QVERIFY(locations->setSetting(name, "sound", QVariantMap{{"volume", volume}}));
+            QVERIFY(locations->setSetting(name, "timezone", QVariantMap{{"zone", "America/Los_Angeles"}}));
+        }
+        QVERIFY(locations->setCurrent("Home"));
+        // Not Network: it lists this computer's own addresses. Not File Exchange: its applications are
+        // this computer's.
+        for (const auto *panel : {"appearance", "apple-menu-options", "control-strip", "sound", "monitors", "general",
+                                  "date-time", "energy", "desktop-picture", "extensions-manager", "fingerprints",
+                                  "keyboard", "location-manager", "memory", "mouse", "numbers", "speech",
+                                  "startup-disk", "text", "bluetooth"})
+        {
+            if (QString(panel) == "location-manager")
+            {
+                auto *location = root->findChild<QObject *>("location-manager-panel");
+                location->setProperty("editing", true);
+                location->setProperty("edited", "Home");
+                location->setProperty("selectedKey", "network");
+            }
             QVERIFY(QMetaObject::invokeMethod(panels, "show", Q_ARG(QVariant, QVariant(panel))));
             QTRY_VERIFY(panels->isVisible() && panels->property("current").toString() == panel);
             if (QString(panel) == "sound") // The imported alert sounds, not this computer's devices.
