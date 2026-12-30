@@ -21,4 +21,28 @@ while time.monotonic() < deadline:
             continue
     time.sleep(.5)
 print('PLATINUM_LIVE_FAILED no ready session within 180 seconds', flush=True)
+# Why, on the same console: the newest session run's logs and the units that failed (a live VM
+# has nothing personal in them).
+latest = sorted((p for p in runs.glob('*') if p.is_dir() and not p.is_symlink()), reverse=True)[:1]
+for run in latest:
+    for name in ('supervisor.txt', 'backend.txt', 'desktop.txt'):
+        try:
+            lines = (run / name).read_text(errors='replace').splitlines()[-40:]
+        except OSError:
+            continue
+        for line in lines:
+            print('PLATINUM_LIVE_LOG ' + name + ': ' + line[:300], flush=True)
+if not latest:
+    print('PLATINUM_LIVE_LOG no session run was started', flush=True)
+try:
+    import subprocess
+    failed = subprocess.run(['systemctl', '--failed', '--no-legend', '--plain'], capture_output=True, text=True, timeout=10)
+    for line in failed.stdout.splitlines()[:20]:
+        print('PLATINUM_LIVE_LOG failed unit: ' + line[:300], flush=True)
+    journal = subprocess.run(['journalctl', '-b', '-p', 'err', '--no-pager', '-o', 'short-monotonic', '-n', '40'],
+                             capture_output=True, text=True, timeout=10)
+    for line in journal.stdout.splitlines():
+        print('PLATINUM_LIVE_LOG journal: ' + line[:300], flush=True)
+except (OSError, subprocess.SubprocessError):
+    pass
 raise SystemExit(1)
