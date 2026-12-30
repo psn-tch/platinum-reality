@@ -137,7 +137,7 @@ class RestartDesktopTests(unittest.TestCase):
             cls.log.close()
         cls.directory.cleanup()
 
-    def supervise(self, name, prepare=None):
+    def supervise(self, name, prepare=None, through_link=False):
         stage = Path(self.directory.name) / name
         stage.mkdir()
         environment = prepare(stage) if prepare else self.environment
@@ -145,7 +145,14 @@ class RestartDesktopTests(unittest.TestCase):
         launcher.write_text(LAUNCHER.format(probe=str(BUILD / 'native-probe')))
         launcher.chmod(0o755)
         evidence = stage / 'evidence'
-        child = subprocess.Popen([sys.executable, '-B', str(PROJECT / 'scripts/standalone-session.py'),
+        script = PROJECT / 'scripts/standalone-session.py'
+        if through_link:
+            # As Log In's installed-package folder starts it (Lily's session, 2026-12-30): a link to
+            # the script with nothing else beside it.
+            (stage / 'installed-package').mkdir()
+            (stage / 'installed-package/standalone-session.py').symlink_to(script)
+            script = stage / 'installed-package/standalone-session.py'
+        child = subprocess.Popen([sys.executable, '-B', str(script),
                                   '--nested-check', '--launcher', str(launcher), '--evidence', str(evidence),
                                   '--profile', str(stage / 'profile')],
                                  env=environment, stdin=subprocess.DEVNULL,
@@ -253,8 +260,10 @@ class RestartDesktopTests(unittest.TestCase):
         self.assertIsNone(child.poll())
 
     def test_game_mode_runs_the_launcher_in_steam_mode_gamescope_then_a_new_desktop(self):
-        child, stage, state = self.supervise('launcher', self.launcher_tools)
+        child, stage, state = self.supervise('launcher', self.launcher_tools, through_link=True)
         self.assertTrue(wait(lambda: self.read(state).get('ready'), 30))
+        # Offered though the supervisor was started through a link, as Lily's session starts it.
+        self.assertEqual((stage / 'starts').read_text().split()[2], '76')
         folder = stage / 'profile'
         folder.mkdir(exist_ok=True)
         # Special > Game Mode: no game named, so the launcher opens on its library.

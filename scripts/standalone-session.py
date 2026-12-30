@@ -1172,7 +1172,7 @@ def run(options):
             # one would end the session instead, so the desktop offers Restart Desktop only with this.
             child_environment["PLATINUM_DESKTOP_RESTART"] = str(RESTART_DESKTOP_EXIT)
             # Game Mode is offered only when this supervisor can run it.
-            if Path(__file__).with_name("game_mode.py").is_file() and shutil.which("gamescope"):
+            if Path(__file__).resolve().with_name("game_mode.py").is_file() and shutil.which("gamescope"):
                 child_environment["PLATINUM_GAME_MODE"] = str(GAME_MODE_EXIT)
             child_environment.pop("PLATINUM_WALLET_LOGIN", None)
             # --nested-check must never activate the user's wallet, even though it tests
@@ -1931,7 +1931,7 @@ def run(options):
                 nonlocal game
                 game_mode = load_game_mode()
                 started = {"started": time.time(), "profile": ""}
-                launcher = os.environ.get("PLATINUM_GAME_MODE_LAUNCHER") or str(Path(__file__).with_name("platinum-game-mode"))
+                launcher = os.environ.get("PLATINUM_GAME_MODE_LAUNCHER") or str(Path(__file__).resolve().with_name("platinum-game-mode"))
                 use_launcher = os.access(launcher, os.X_OK)
                 control = runtime / "game-mode.sock"
                 profile = None
@@ -1951,7 +1951,7 @@ def run(options):
                         # The launcher says itself why a game can't start, and stays on its library.
                         started["profile"] = "Game Mode"
                         command = game_mode.launcher_command(gamescope, options, launcher, display_profile,
-                                                             Path(__file__).with_name("game_library.py"),
+                                                             Path(__file__).resolve().with_name("game_library.py"),
                                                              start=f"profile:{key}" if key else None, control=control)
                     else:
                         if not key:
