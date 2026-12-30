@@ -51,6 +51,10 @@ def main():
     build_receipt = native/'native-build.json'
     # A package without a successful makepkg receipt (an interrupted build) is rebuilt over.
     if not package.exists() or not build_receipt.is_file():
+        # The PKGBUILD pins Qt to the series installed when it is read (update 56), so Qt must be
+        # here before makepkg reads it: on a fresh builder it isn't, and the pin named nothing.
+        run(['sudo', 'pacman', '-S', '--needed', '--noconfirm', 'qt6-base', 'qt6-declarative', 'qt6-wayland'],
+            env=environment)
         run(['makepkg', '--syncdeps', '--noconfirm', '--force', '--config', 'makepkg.conf'],
             cwd=native/'package', env=environment)
         build_receipt.write_text(json.dumps({'commit': pin['commit'], 'package_sha256': digest(package),
