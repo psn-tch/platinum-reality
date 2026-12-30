@@ -1,8 +1,26 @@
 #!/bin/sh
 # systemd-networkd-wait-online only counts links networkd manages, and iwd configures Wi-Fi itself,
 # so it timed out for 2 minutes at every boot on Wi-Fi. Name every real network device and accept any.
-set -- --any --operational-state=routable --timeout=30
-for dev in /sys/class/net/*; do
-    [ -e "$dev/device" ] && set -- "$@" --interface="${dev##*/}"
+# Devices can appear after this starts (potato's Wi-Fi cards, 4 s into boot on 2026-12-30, when only
+# the unplugged Ethernet port was there yet), so the devices are read again each second until one
+# is routable or 30 seconds have passed. Tests name stand-ins for /sys/class/net and the waiter.
+net=${PLATINUM_WAIT_ONLINE_NET:-/sys/class/net}
+waiter=${PLATINUM_WAIT_ONLINE_WAITER:-/usr/lib/systemd/systemd-networkd-wait-online}
+deadline=$(( $(date +%s) + ${PLATINUM_WAIT_ONLINE_SECONDS:-30} ))
+while :; do
+    set -- --any --operational-state=routable --timeout=1
+    found=
+    for dev in "$net"/*; do
+        [ -e "$dev/device" ] && { set -- "$@" --interface="${dev##*/}"; found=1; }
+    done
+    if [ -n "$found" ]; then
+        "$waiter" "$@" && exit 0
+        sleep 0.2  # a waiter that fails at once (a device that just went) never spins this
+    else
+        sleep 1
+    fi
+    if [ "$(date +%s)" -ge "$deadline" ]; then
+        echo "No network device came online within ${PLATINUM_WAIT_ONLINE_SECONDS:-30} seconds." >&2
+        exit 1
+    fi
 done
-exec /usr/lib/systemd/systemd-networkd-wait-online "$@"
