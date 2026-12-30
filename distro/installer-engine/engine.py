@@ -31,6 +31,9 @@ BOOT_ASSETS = Path('/usr/lib/platinum-reality/installer-boot')
 BOOT_THEME = Path('/usr/share/plymouth/themes/platinum-reality')
 LIVE_ETC = Path('/etc')
 PLYMOUTH_QUIT_DROP_IN = 'systemd/system/plymouth-quit.service.d/10-platinum-splash.conf'
+# Installed systems keep the splash until Platinum's Log In takes over its console (tty1). Not the
+# live disk: its SDDM starts on tty2, and a retained splash keeps tty1 from ever switching away.
+PLYMOUTH_QUIT_TEXT = '[Service]\nExecStart=\nExecStart=-/usr/bin/plymouth quit --retain-splash\n'
 BOOT_ASSET_FILES = {'scripts/boot-splash.py', 'packaging/plymouth/platinum-reality.plymouth',
                     'packaging/plymouth/platinum-reality.script.in'}
 MIN_DISK_BYTES = 16 * 1024**3
@@ -844,7 +847,7 @@ def configure_target(root, config, credentials, root_uuid, esp_uuid, luks_uuid, 
     if (root/'etc/os-release').is_symlink():
         (root/'etc/os-release').unlink()
     write_target(root, 'etc/os-release', release)
-    write_target(root, 'etc/'+PLYMOUTH_QUIT_DROP_IN, (LIVE_ETC/PLYMOUTH_QUIT_DROP_IN).read_text())
+    write_target(root, 'etc/'+PLYMOUTH_QUIT_DROP_IN, PLYMOUTH_QUIT_TEXT)
     write_target(root, 'etc/hostname', config['hostname']+'\n')
     write_target(root, 'etc/hosts', '127.0.0.1 localhost\n::1 localhost\n127.0.1.1 '+config['hostname']+'\n')
     target_zone = root/'usr/share/zoneinfo'/config['timezone']

@@ -12,13 +12,14 @@ while time.monotonic() < deadline:
             if path.is_symlink() or path.stat().st_size > 262144:
                 continue
             state = json.loads(path.read_text())
-            if state.get('ready') is True:
-                print('PLATINUM_LIVE_READY ' + json.dumps({
-                    'ready': True, 'uptime_seconds': float(Path('/proc/uptime').read_text().split()[0]),
-                    'source': 'packaged supervisor session.json'}), flush=True)
-                raise SystemExit(0)
         except (OSError, ValueError):
             continue
+        # Outside the read's try: a console that refuses the line must not look like "not ready yet".
+        if state.get('ready') is True:
+            print('PLATINUM_LIVE_READY ' + json.dumps({
+                'ready': True, 'uptime_seconds': float(Path('/proc/uptime').read_text().split()[0]),
+                'source': 'packaged supervisor session.json'}), flush=True)
+            raise SystemExit(0)
     time.sleep(.5)
 print('PLATINUM_LIVE_FAILED no ready session within 180 seconds', flush=True)
 # Why, on the same console: the newest session run's logs and the units that failed (a live VM

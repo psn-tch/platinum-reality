@@ -49,6 +49,13 @@ class SourceChecks(unittest.TestCase):
         self.assertEqual(names('group'), names('gshadow'))
         self.assertIn('["/etc/gshadow"]="0:0:400"', (etc.parent.parent/'profiledef.sh').read_text())
 
+    def test_live_disk_does_not_retain_the_splash(self):
+        # A retained splash keeps tty1 from switching away, and the live SDDM starts on tty2: the
+        # 1.2 candidate never reached its desktop (2026-12-30). Installed systems get it from the engine.
+        etc = HERE/'profile/airootfs/etc/systemd/system'
+        for drop_in in etc.glob('plymouth-quit*.service.d/*.conf'):
+            self.assertNotIn('--retain-splash', drop_in.read_text(), drop_in)
+
     def test_live_entries_keep_the_boot_medium_mounted(self):
         # archiso's copytoram=auto copies off any non-optical medium (a USB stick) and
         # unmounts /run/archiso/bootmnt, which the Installer reads (Lily's potato, 2026-11-10).
