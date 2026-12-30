@@ -13,6 +13,7 @@ import re
 import shutil
 import stat
 import subprocess
+import sys
 import time
 
 GAME_MODE_EXIT = 76
@@ -52,11 +53,14 @@ def read_json(path, limit=256 * 1024):
 
 
 def take_request(profile_directory):
-    """The profile the desktop asked for, once: the request is removed as it is read."""
+    """What the desktop asked for, once: the request is removed as it is read. Without a
+    profile, Game Mode opens on its library; with one, it starts that game first."""
     path = Path(profile_directory) / REQUEST
     request = read_json(path, 4096)
     path.unlink(missing_ok=True)
-    if not isinstance(request, dict) or not PROFILE_ID.fullmatch(str(request.get("profile", ""))):
+    if not isinstance(request, dict):
+        raise GameModeError("Game Mode was not asked for.")
+    if request.get("profile") not in (None, "") and not PROFILE_ID.fullmatch(str(request["profile"])):
         raise GameModeError("No game was chosen.")
     return request
 
@@ -175,12 +179,23 @@ def build(profile, environment, options, gamescope):
     if "--expose-wayland" in options:
         option("--expose-wayland")
 
+    if profile["kind"] == "steam":
+        option("--steam")
+    game, game_extra = game_command(profile, environment)
+    if profile["kind"] == "steam":
+        game[1:1] = ["-gamepadui"]
+    extra.update(game_extra)
+    return command + ["--", *game], extra
+
+
+def game_command(profile, environment):
+    """The game's own command (no Gamescope) and its extra environment."""
+    extra = {}
     kind, executable, arguments = profile["kind"], profile["executable"], profile["arguments"]
     if kind == "steam":
         if not re.fullmatch(r"[1-9][0-9]{0,9}", executable):
             raise GameModeError("Enter the game's Steam App ID (a number, from its store page).")
-        option("--steam")
-        game = [program("steam", environment), "-gamepadui", "steam://rungameid/" + executable, *arguments]
+        game = [program("steam", environment), "steam://rungameid/" + executable, *arguments]
     elif kind == "wine":
         windows = home_path(executable, environment)
         if not os.path.isabs(windows) or not os.path.isfile(windows):
@@ -197,7 +212,7 @@ def build(profile, environment, options, gamescope):
         game = [program(executable, environment), *arguments]
     if profile["gamemode"]:
         game = [program("gamemoderun", environment), *game]
-    return command + ["--", *game], extra
+    return game, extra
 
 
 def game_environment(environment, extra):
@@ -250,3 +265,43 @@ def write_last(profile_directory, result):
     temporary = path.with_name(path.name + ".new")
     temporary.write_text(json.dumps(result) + "\n")
     os.replace(temporary, path)
+
+
+def launcher_command(gamescope, options, launcher, profile_directory, library, start=None, control=None):
+    """Gamescope with the Game Mode launcher (platinum-game-mode) inside it, for the whole
+    session. --steam lets the launcher choose the window in front (Steam's own controls)."""
+    command = [gamescope, "--fullscreen", "--steam"]
+    if "--expose-wayland" in options:
+        command.append("--expose-wayland")
+    command += ["--", launcher, "--profile", str(profile_directory), "--library", str(library),
+                "--game-mode-script", str(Path(__file__).resolve()), "--close-steam"]
+    if start:
+        command += ["--start", start]
+    if control:
+        command += ["--control-socket", str(control)]
+    return command
+
+
+def main(arguments):
+    """game_mode.py command --profile DIRECTORY KEY: a hand-added game's command, as JSON, for
+    the launcher (it adds the scope Gamescope recognises the game by)."""
+    if len(arguments) != 4 or arguments[0] != "command" or arguments[1] != "--profile":
+        print("usage: game_mode.py command --profile DIRECTORY KEY", file=sys.stderr)
+        return 2
+    try:
+        if not PROFILE_ID.fullmatch(arguments[3]):
+            raise GameModeError("No game was chosen.")
+        profile = read_profile(arguments[2], arguments[3])
+        environment = game_environment(dict(os.environ), {})
+        game, extra = game_command(profile, environment)
+        result = {"argv": game, "env": extra, "steam": profile["executable"] if profile["kind"] == "steam" else None,
+                  "settings": {key: profile[key] for key in ("render", "fps", "upscaler", "performance")}}
+    except GameModeError as error:
+        result = {"error": str(error)}
+    json.dump(result, sys.stdout)
+    sys.stdout.write("\n")
+    return 0 if "error" not in result else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

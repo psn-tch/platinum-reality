@@ -313,6 +313,20 @@ target_link_libraries(platinum-lock PRIVATE platinum-lock-ui Qt6::WaylandClient 
 target_compile_options(platinum-lock PRIVATE -Wall -Wextra)
 add_dependencies(frankenstein platinum-lock)
 
+# Game Mode's launcher (docs/game-mode.md): an X11 client inside Gamescope, with SDL3's controllers.
+pkg_check_modules(GAMEMODE_SDL3 REQUIRED IMPORTED_TARGET sdl3)
+pkg_check_modules(GAMEMODE_XCB REQUIRED IMPORTED_TARGET xcb)
+add_executable(platinum-game-mode src/gamemode/main.cpp src/gamemode/game_mode_controller.cpp
+               src/gamemode/game_mode_controller.hpp src/gamemode/gamescope_control.cpp src/gamemode/gamescope_control.hpp
+               src/gamemode/controller_input.cpp src/gamemode/controller_input.hpp)
+qt_add_resources(platinum-game-mode game-mode-assets PREFIX "/gamemode" BASE src/gamemode/qml
+                 FILES src/gamemode/qml/GameMode.qml src/gamemode/qml/QuickMenu.qml src/gamemode/qml/BigPanel.qml
+                       src/gamemode/qml/BigButton.qml src/gamemode/qml/BigChoice.qml)
+target_link_libraries(platinum-game-mode PRIVATE Qt6::Quick Qt6::Qml Qt6::DBus Qt6::Network
+                      PkgConfig::GAMEMODE_SDL3 PkgConfig::GAMEMODE_XCB)
+target_compile_options(platinum-game-mode PRIVATE -Wall -Wextra -Wpedantic)
+add_dependencies(frankenstein platinum-game-mode)
+
 # Keep helpers and the ABI-matched style plugin together. No system Qt plugin,
 # login-session, autostart, service, or user-profile files are installed.
 include(GNUInstallDirs)
@@ -326,7 +340,7 @@ configure_file(packaging/platinum-reality-session.in platinum-reality-session @O
 configure_file(packaging/platinum-reality.in platinum-dreams @ONLY)
 configure_file(packaging/platinum-reality-session.in platinum-dreams-session @ONLY)
 install(TARGETS frankenstein frankenstein-finder frankenstein-editor frankenstein-drop-receiver frankenstein-puzzle
-                platinum-lock platinum-app-store platinum-snapshot platinum-authentication-agent
+                platinum-lock platinum-app-store platinum-snapshot platinum-authentication-agent platinum-game-mode
         RUNTIME DESTINATION "${PLATINUM_LIBDIR}")
 install(TARGETS frankenstein-style LIBRARY DESTINATION "${PLATINUM_LIBDIR}/plugins/styles")
 install(PROGRAMS "${CMAKE_CURRENT_BINARY_DIR}/platinum-reality" "${CMAKE_CURRENT_BINARY_DIR}/platinum-dreams"

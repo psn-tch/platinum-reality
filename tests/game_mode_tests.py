@@ -106,11 +106,33 @@ class GameModeTests(unittest.TestCase):
         (self.root / game_mode.REQUEST).write_text(json.dumps({'profile': 'a' * 32}))
         self.assertEqual(game_mode.take_request(self.root)['profile'], 'a' * 32)
         self.assertFalse((self.root / game_mode.REQUEST).exists())
+        with self.assertRaisesRegex(game_mode.GameModeError, 'not asked'):
+            game_mode.take_request(self.root)
+        # Without a profile, Game Mode opens on its library; a malformed key is still refused.
+        (self.root / game_mode.REQUEST).write_text(json.dumps({'memAvailable': 5}))
+        self.assertNotIn('profile', game_mode.take_request(self.root))
+        (self.root / game_mode.REQUEST).write_text(json.dumps({'profile': '../x'}))
         with self.assertRaisesRegex(game_mode.GameModeError, 'No game'):
             game_mode.take_request(self.root)
         os.symlink('/etc/hostname', self.root / game_mode.REQUEST)
         with self.assertRaises(OSError):
             game_mode.take_request(self.root)
+
+    def test_the_launcher_runs_inside_one_steam_mode_gamescope(self):
+        command = game_mode.launcher_command('/gs', OPTIONS, '/lib/platinum-game-mode', '/p', '/lib/game_library.py',
+                                             start='profile:' + 'a' * 32, control='/run/s/game-mode.sock')
+        self.assertEqual(command[:4], ['/gs', '--fullscreen', '--steam', '--expose-wayland'])
+        self.assertEqual(command[command.index('--') + 1:],
+                         ['/lib/platinum-game-mode', '--profile', '/p', '--library', '/lib/game_library.py',
+                          '--game-mode-script', str(Path(game_mode.__file__).resolve()), '--close-steam',
+                          '--start', 'profile:' + 'a' * 32, '--control-socket', '/run/s/game-mode.sock'])
+
+    def test_a_hand_added_game_s_own_command_for_the_launcher(self):
+        game, extra = game_mode.game_command(game_mode.validate({'kind': 'steam', 'executable': '1174180'}),
+                                             self.environment)
+        self.assertEqual(game, [str(self.bin / 'steam'), 'steam://rungameid/1174180'])
+        game, _ = game_mode.game_command(game_mode.validate({'executable': 'game', 'gamemode': True}), self.environment)
+        self.assertEqual(game, [str(self.bin / 'gamemoderun'), str(self.bin / 'game')])
 
 
 if __name__ == '__main__':

@@ -67,14 +67,14 @@ class GameLibraryTests(unittest.TestCase):
         self.write(self.steam / 'steamapps/appmanifest_228980.acf', manifest(228980, 'Steamworks Common Redistributables'))
         self.write(self.steam / 'steamapps/appmanifest_70.acf', manifest(70, 'Half-Life', flags=1026))  # updating, not installed
         self.write(other / 'steamapps/appmanifest_413150.acf', manifest(413150, 'Stardew Valley', played=100))
-        self.write(self.steam / 'appcache/librarycache/413150/library_600x900.jpg', b'jpg')
+        self.write(self.steam / 'appcache/librarycache/413150/1742d40d/library_600x900.jpg', b'jpg')  # Steam's 2025 layout
         self.write(self.steam / 'appcache/librarycache/105600_header.jpg', b'jpg')  # Steam's older flat layout
         games = self.scan()['games']
         self.assertEqual([g['name'] for g in games], ['Terraria', 'Stardew Valley'])  # most recently played first
         terraria, stardew = games
         self.assertEqual((terraria['id'], terraria['appId'], terraria['launch']), ('steam:105600', 105600,
                                                                                     {'kind': 'steam', 'gameId': '105600'}))
-        self.assertTrue(stardew['art']['portrait'].endswith('413150/library_600x900.jpg'))
+        self.assertTrue(stardew['art']['portrait'].endswith('413150/1742d40d/library_600x900.jpg'))
         self.assertTrue(terraria['art']['header'].endswith('105600_header.jpg'))
         self.assertEqual(terraria['art']['portrait'], '')
 
@@ -159,6 +159,15 @@ class GameLibraryTests(unittest.TestCase):
         result = self.scan()
         self.assertEqual(len(result['games']), 1)
         self.assertEqual(result['problems'], ['broken: ZeroDivisionError: division by zero'])
+
+    def test_a_shortcut_borrows_the_art_of_the_same_game_from_a_store(self):
+        self.write(self.steam / 'steamapps/appmanifest_4348910.acf', manifest(4348910, 'Probably Stolen'))
+        cover = self.write(self.steam / 'appcache/librarycache/4348910/library_600x900.jpg', b'jpg')
+        self.write(self.steam / 'userdata/41/config/shortcuts.vdf', binary_vdf({'shortcuts': {
+            '0': {'appid': 0x82000000, 'AppName': 'Probably Stolen.exe'}, '1': {'appid': 0x83000000, 'AppName': 'Other'}}}))
+        games = {g['id']: g for g in self.scan()['games']}
+        self.assertEqual(games[f'shortcut:{0x82000000}']['art']['portrait'], str(cover))
+        self.assertEqual(games[f'shortcut:{0x83000000}']['art']['portrait'], '')
 
     def test_app_ids_are_stable_and_never_shared(self):
         self.assertEqual(game_library.stable_app_id('lutris:1'), game_library.stable_app_id('lutris:1'))

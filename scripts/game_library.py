@@ -145,13 +145,29 @@ def steam_root(environment):
 
 
 def steam_art(root, app_id):
-    """Steam's cached art for an app: the portrait cover, the wide header, hero and logo."""
+    """Steam's cached art for an app: the portrait cover, the wide header, hero and logo.
+
+    Steam keeps it in <app ID>/, in a folder per picture named for its hash since 2025
+    (<app ID>/<hash>/library_600x900.jpg; the newest one is current), and before that in
+    <app ID>/ itself or flat as <app ID>_library_600x900.jpg."""
     folder = root / "appcache/librarycache" / str(app_id)
     flat = root / "appcache/librarycache"
-    return {"portrait": existing(folder / "library_600x900.jpg", flat / f"{app_id}_library_600x900.jpg"),
-            "header": existing(folder / "header.jpg", flat / f"{app_id}_header.jpg"),
-            "hero": existing(folder / "library_hero.jpg", flat / f"{app_id}_library_hero.jpg"),
-            "logo": existing(folder / "logo.png", flat / f"{app_id}_logo.png")}
+    try:
+        subfolders = sorted((p for p in folder.iterdir() if p.is_dir()), key=lambda p: -p.stat().st_mtime)
+    except OSError:
+        subfolders = []
+
+    def picture(*names):
+        for name in names:
+            found = existing(folder / name, *(sub / name for sub in subfolders), flat / f"{app_id}_{name}")
+            if found:
+                return found
+        return ""
+
+    return {"portrait": picture("library_600x900.jpg", "library_capsule.jpg"),
+            "header": picture("library_header.jpg", "header.jpg"),
+            "hero": picture("library_hero.jpg"),
+            "logo": picture("logo.png")}
 
 
 def steam_games(environment):
@@ -367,6 +383,14 @@ def scan(environment, profile_directory=None):
         while game["appId"] in seen:
             game["appId"] = stable_app_id(game["id"] + "#" + str(game["appId"]))
         seen.add(game["appId"])
+    # A shortcut to a copy of a game that's also in a store has no art of its own: borrow it.
+    pictures = {}
+    for game in games:
+        if any(game.setdefault("art", {}).values()):
+            pictures.setdefault(game["name"].casefold(), game["art"])
+    for game in games:
+        if not any(game["art"].values()) and game["name"].casefold() in pictures:
+            game["art"] = dict(pictures[game["name"].casefold()])
     games.sort(key=lambda g: (-g["lastPlayed"], g["name"].casefold()))
     return {"games": games, "problems": problems}
 
