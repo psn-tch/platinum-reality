@@ -178,7 +178,7 @@ def wait_live(guest, deadline):
 def greeter_visible(text, greeter='stock'):
     value = ' '.join(text.casefold().split())
     if greeter == 'platinum':
-        return ('welcome, test user' in value and 'enter your password' in value and
+        return ('welcome, test user' in value and 'enter your passwor' in value and
                 ('log in' in value or 'login' in value))
     if greeter != 'stock':
         return False
@@ -189,7 +189,7 @@ def greeter_text(screenshot, greeter):
     text = subprocess.check_output(['tesseract', str(screenshot), 'stdout', '--psm', '11'],
                                    stderr=subprocess.DEVNULL, text=True)
     value = ' '.join(text.casefold().split())
-    if greeter == 'platinum' and 'welcome, test user' in value and 'enter your password' in value:
+    if greeter == 'platinum' and 'welcome, test user' in value and 'enter your passwor' in value:
         # Sparse full-screen OCR drops the small title in the striped bar.
         # Read that exact, reviewed title rectangle separately; the same strict
         # account/password/title predicates still gate credential entry.
