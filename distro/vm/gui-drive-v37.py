@@ -239,7 +239,7 @@ def drive(guest,password,receipt,remote,key,type_text):
         # alert's own sentences say it is the success alert, and nothing is clicked here.
         # OCR interleaves the alert's wrapped lines (install-20261107T054146Z read "click Restart to
         # installer. use your new software"), so pair its first sentence with the page behind it.
-        if 'theinstallationprocesshasfinished' in text and 'platinumrealitywasinstalledon' in text:break
+        if 'theinstallationprocesshasfinished' in text and 'platinumdreamswasinstalledon' in text:break
         if any(s in text for s in ('couldnotbecompleted','wasnoterased','erasinghadstarted')):raise RuntimeError('Actual GUI reported installation failure')
         if time.monotonic()>=deadline:raise TimeoutError('Actual update37 finished alert was not observed')
         time.sleep(2)
