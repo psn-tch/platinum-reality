@@ -17,7 +17,8 @@ gui=importlib.util.module_from_spec(spec);spec.loader.exec_module(gui)
 # Update 57 464ef44: since 6a6bfbb src/installer changed only text (the Platinum Dreams name, a note that
 # the startup and login passwords are separate) and counts password length in code points; the pages,
 # buttons and their geometry are the same code.
-NATIVE='464ef44144dceed1f75a84c754991cf890a2d7bb'
+# c182ec9 changes only the lock screen's font after 464ef44; src/installer is byte-identical.
+NATIVE='c182ec9edd34130d866b1d44070befd51202d2f5'
 FULL=(70,60,1050,650)
 # Measured on the actual update37 image (install-20261107T045614Z, gui-01-welcome): the default
 # button's label spans x 569-620, y 462-471 inside a ring at x 553-637, y 455-480. Read the
