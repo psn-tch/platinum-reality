@@ -317,6 +317,7 @@ Rectangle {
         else if(action==="show-all")manager.showAllApplications()
         else if(action==="app")activateListedApplication(applicationId)
         else if(action==="keyboard-layout")manager.input.set("keyboard","layout",applicationId)
+        else if(action==="launch-display")manager.setLaunchDisplay(applicationId.window,applicationId.output)
         else if(action==="window")manager.activate(applicationId,true)
         else if(action==="launch")manager.launchApplication(applicationId)
         else if(action==="control-strip")desktop.appearance.apply(desktop.appearance.shadeDuration,!desktop.appearance.controlStripVisible)
@@ -555,7 +556,7 @@ Rectangle {
                        {name:"Launcher",action:"launcher",item:launcherWindow}]
         return windows.filter(function(w){return w.item && w.item.visible}).map(function(w){
             const member=w.item.workspaceMember
-            return {id:"shell:"+w.action,name:w.name,icon:manager.applicationIcon("shell:"+w.action),hidden:false,attention:false,shell:true,
+            return {id:"shell:"+w.action,orderKey:"shell:"+w.action,name:w.name,icon:manager.applicationIcon("shell:"+w.action),hidden:false,attention:false,shell:true,
                     active:manager.desktopActive && Boolean(w.item.front),
                     screen:member && member.screen ? member.screen : manager.screenAt(Qt.rect(w.item.x,w.item.y,w.item.width,w.item.height)),
                     item:w.item,workspaces:member && member.workspace>0 ? [member.workspace] : [],onShownWorkspace:!member || !member.away}})
@@ -655,11 +656,22 @@ Rectangle {
     function shellMenuEntries(index) {
         if(index===keyboardMenuIndex)return keyboardLayouts.map(function(id){
             return {text:manager.input.layoutName(id),name:"keyboard-layout-"+id,action:"keyboard-layout",id:id,checked:id===manager.input.keyboard.layout}})
-        if(index===barEntries.length)return [
-            {text:"Hide "+(applicationsFor(menuOutput,menuContext).find(function(a){return a.active})?.name || "Finder"),action:"hide",enabled:manager.applications.some(function(a){return !a.active && !a.hidden})},
-            {text:"Hide Others",action:"hide-others",enabled:manager.applications.some(function(a){return !a.active && !a.hidden})},
-            {text:"Show All",action:"show-all",enabled:manager.applications.some(function(a){return a.hidden})},
-            {separator:true,action:"separator"}].concat(desktop.applicationsFor(menuOutput,menuContext).map(function(a){return {text:a.label,plainText:a.name,action:"app",id:a.id,icon:a.icon,checked:a.active,marked:a.attention && !a.active,glyph:a.name==="Finder"?"disk":"application"}}))
+        if(index===barEntries.length) {
+            // Open On Display (Rocky, ported in update 57): the monitor this application opens on.
+            const windowId=menuContext.window
+            const displays=windowId ? manager.launchDisplayOptions(windowId) : []
+            let commands=[
+                {text:"Hide "+(applicationsFor(menuOutput,menuContext).find(function(a){return a.active})?.name || "Finder"),action:"hide",enabled:manager.applications.some(function(a){return !a.active && !a.hidden})},
+                {text:"Hide Others",action:"hide-others",enabled:manager.applications.some(function(a){return !a.active && !a.hidden})},
+                {text:"Show All",action:"show-all",enabled:manager.applications.some(function(a){return a.hidden})}]
+            if(displays.length)commands.push({
+                text:"Open On Display",action:"launch-display-menu",
+                children:displays.map(function(display){
+                    return {text:display.label,action:"launch-display",name:"launch-display-"+(display.name||"default"),
+                            id:{window:windowId,output:display.name},bullet:display.selected,enabled:display.enabled}
+                })})
+            return commands.concat([{separator:true,action:"separator"}],desktop.applicationsFor(menuOutput,menuContext).map(function(a){return {text:a.label,plainText:a.name,action:"app",id:a.id,icon:a.icon,checked:a.active,marked:a.attention && !a.active,glyph:a.name==="Finder"?"disk":"application"}}))
+        }
         if(index===0){
             // Every item but About This Computer has its icon, as in 9.2.2: applications their own,
             // folders a folder, each control panel its own (imported when there is one).

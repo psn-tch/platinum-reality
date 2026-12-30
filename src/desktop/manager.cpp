@@ -119,6 +119,12 @@ NativeManager::NativeManager(QWaylandQuickCompositor *c, QQuickView *v, QString 
             m_useAllDisplays =
                 QJsonDocument::fromJson(displays.readAll()).object().value("mode").toString() == "extend";
     }
+    {
+        QFile rules(m_profile + "/application-displays.json");
+        if (!QFileInfo(rules.fileName()).isSymLink() && rules.open(QIODevice::ReadOnly) &&
+            rules.size() <= 64 * 1024)
+            m_launchDisplayRules = QJsonDocument::fromJson(rules.readAll()).object();
+    }
     m_appearance = new AppearanceSettings(m_profile, this);
     m_input = new InputSettings(m_profile, this);
     m_energy = new EnergySettings(m_profile, this);
@@ -1453,9 +1459,13 @@ QString NativeManager::activeApplication() const
 QVariantMap NativeManager::applicationMenuEntry(ApplicationId id, const QVariantList &workspaces,
                                                bool shown, bool active) const
 {
+    const auto appKey = m_applicationIds.key(id);
     return {{"id", qulonglong(id.value)},
+            // The Application Switcher's saved order: an app ID lasts, a client's doesn't.
+            {"orderKey", appKey.isEmpty() || appKey.startsWith("client:")
+                ? QString("transient:%1").arg(id.value) : "app:" + appKey},
             {"name", m_applicationNames.value(id.value)},
-            {"icon", applicationIcon(m_applicationIds.key(id))},
+            {"icon", applicationIcon(appKey)},
             {"hidden", m_state.applications.at(id).hidden},
             {"active", active},
             {"attention", m_wantsAttention.contains(id.value)},
@@ -1710,6 +1720,26 @@ void NativeManager::updateWindowRelationship(ManagedWindow *record)
     dispatch(SetShadeEligibility{record->identity, record->serverDecorated()});
     emit record->changed();
 }
+static QString launchDisplayKey(const QString &appId)
+{
+    const QString id = appId.trimmed();
+    // GLFW uses Minecraft's startup title as its X11 class, including the game version.
+    static const QRegularExpression minecraft(
+        R"(^Minecraft\*?(?: [0-9].*)?$)", QRegularExpression::CaseInsensitiveOption);
+    return minecraft.match(id).hasMatch() ? QStringLiteral("minecraft") : id;
+}
+QRect NativeManager::preferredLaunchDisplay(const QString &appId) const
+{
+    const auto rule = m_launchDisplayRules.value(launchDisplayKey(appId)).toObject();
+    const auto name = rule.value("output").toString();
+    if (name.isEmpty())
+        return {};
+    const auto layout = effectiveDisplayLayout();
+    if (layout.mode() == DisplayLayout::Mode::Mirror)
+        return {};
+    const auto *output = layout.matchingOutput({name, {}, 1, "normal", rule.value("edid").toString()});
+    return output ? output->logical : QRect{};
+}
 void NativeManager::createWindow(QWaylandXdgToplevel *top, QWaylandXdgSurface *xdg)
 {
     if (!top || !xdg || !liveSurfaceClientPid(xdg->surface()))
@@ -1740,7 +1770,9 @@ void NativeManager::createWindow(QWaylandXdgToplevel *top, QWaylandXdgSurface *x
             const auto states=*requestedFullscreen
                 ? QList<QWaylandXdgToplevel::State>{QWaylandXdgToplevel::FullscreenState}
                 : QList<QWaylandXdgToplevel::State>{};
-            const auto target=requestedScreen(requestedOutput->data());
+            auto target = safeTop->parentToplevel() ? QRect{} : preferredLaunchDisplay(safeTop->appId());
+            if (target.isEmpty())
+                target = requestedScreen(requestedOutput->data());
             safeTop->sendConfigure(*requestedFullscreen?(target.isEmpty()?primaryDisplayRect():target).size():QSize(0,0),states);
             queueClientFlush();
         }
@@ -1850,11 +1882,14 @@ void NativeManager::createWindow(QWaylandXdgToplevel *top, QWaylandXdgSurface *x
                 size = xdg->surface()->destinationSize();
             if (size.isEmpty())
                 size = QSize(640, 430);
-            const auto primary=primaryDisplayRect();
-            record->geometry = {
-                {primary.x()+80 + int((m_nextWindow - 1) % 7) * 30,
-                 primary.y()+65 + int((m_nextWindow - 1) % 7) * 28},
-                {uint(size.width()), uint(size.height())}};
+            const auto preferred = top->parentToplevel() ? QRect{} : preferredLaunchDisplay(top->appId());
+            const auto initialScreen = preferred.isEmpty() ? primaryDisplayRect() : preferred;
+            const int cascade = int((m_nextWindow - 1) % 7);
+            QPoint initialPosition = initialScreen.topLeft() + QPoint(80 + cascade * 30, 65 + cascade * 28);
+            if (!preferred.isEmpty())
+                initialPosition = DisplayLayout::reachablePositionOn(preferred, initialPosition, size, true);
+            record->geometry = {{initialPosition.x(), initialPosition.y()},
+                                {uint(size.width()), uint(size.height())}};
             // A tab dragged out of its browser opens where it was let go, on whichever display
             // that was, with the pointer over its tab strip (Lily Hewitt, 2026-11-12).
             if (!parent && m_tabDetach.pid && m_tabDetach.since.isValid() && m_tabDetach.since.elapsed() < 3000 &&
@@ -1964,18 +1999,28 @@ void NativeManager::createWindow(QWaylandXdgToplevel *top, QWaylandXdgSurface *x
                                 SetShadeEligibility{record->identity, record->serverDecorated()});
                         emit record->changed(); // A modal's shade policy may stay unchanged.
                     });
-            if(*requestedFullscreen) setFullScreen(record,true,requestedOutput->data());
+            if (*requestedFullscreen)
+            {
+                if (!preferred.isEmpty())
+                    *requestedOutput = outputForScreen(preferred);
+                setFullScreen(record, true, requestedOutput->data());
+            }
             const auto id = record->id();
             QTimer::singleShot(0, this,
-                               [this, id]
+                               [this, id, preferred]
                                {
                                    if (auto *record=find(id); record && record->top && !record->fullScreen) {
                                        const QSize size(record->width(),record->height());
-                                       const auto screen=windowScreen(record);
+                                       const bool onPreferred = preferred.contains(record->x(), record->y())
+                                           && preferred == preferredLaunchDisplay(record->top->appId());
+                                       const auto screen = onPreferred ? preferred : windowScreen(record);
                                        const auto fit=boundedContentSize(size.boundedTo(QSize(screen.width()-12,screen.height()-60)),
                                                                         record->top->minSize(),record->top->maxSize());
                                        if (fit!=size) resizeWindow(id,fit.width(),fit.height());
-                                       const auto position=effectiveDisplayLayout().reachablePosition({record->x(),record->y()},fit,true);
+                                       const QPoint current(record->x(), record->y());
+                                       const auto position = onPreferred
+                                           ? DisplayLayout::reachablePositionOn(preferred, current, fit, true)
+                                           : effectiveDisplayLayout().reachablePosition(current, fit, true);
                                        moveWindow(id,position.x(),position.y());
                                    }
                                    if (find(id) && !shellModal() &&
@@ -2404,6 +2449,69 @@ QVariantList NativeManager::displayOutputs() const
                                   {"internal", internal}});
     }
     return result;
+}
+QVariantList NativeManager::launchDisplayOptions(qulonglong id) const
+{
+    const auto *window = find(id);
+    if (!window || !window->top || window->top->parentToplevel() || window->authentication)
+        return {};
+    const auto key = launchDisplayKey(window->top->appId());
+    if (key.isEmpty())
+        return {};
+    const auto layout = effectiveDisplayLayout();
+    const bool hasRule = m_launchDisplayRules.contains(key);
+    const auto preferred = preferredLaunchDisplay(window->top->appId());
+    QVariantList options{QVariantMap{{"name", QString{}}, {"label", "System Default"},
+                                     {"selected", !hasRule}, {"enabled", true}}};
+    for (const auto &output : layout.outputs())
+    {
+        auto label = m_displayDetails.labels.value(output.name, output.name).toString();
+        if (label != output.name)
+            label += " (" + output.name + ')';
+        options.append(QVariantMap{{"name", output.name}, {"label", label},
+                                   {"selected", preferred == output.logical},
+                                   {"enabled", layout.mode() == DisplayLayout::Mode::Extend}});
+    }
+    if (hasRule && preferred.isEmpty())
+        options.append(QVariantMap{{"label", "Saved display unavailable"}, {"selected", true},
+                                   {"enabled", false}});
+    return options;
+}
+bool NativeManager::setLaunchDisplay(qulonglong id, const QString &name)
+{
+    const auto *window = find(id);
+    if (!window || !window->top || window->top->parentToplevel() || window->authentication)
+        return false;
+    const auto key = launchDisplayKey(window->top->appId());
+    if (key.isEmpty())
+        return false;
+
+    auto rules = m_launchDisplayRules;
+    if (name.isEmpty())
+        rules.remove(key);
+    else
+    {
+        const auto layout = effectiveDisplayLayout();
+        const auto &outputs = layout.outputs();
+        const auto output = std::find_if(outputs.cbegin(), outputs.cend(), [&](const DisplayOutput &d)
+                                        { return d.name == name; });
+        if (layout.mode() != DisplayLayout::Mode::Extend || output == outputs.cend())
+            return false;
+        rules.insert(key, QJsonObject{{"output", output->name}, {"edid", output->edid}});
+    }
+    if (rules == m_launchDisplayRules)
+        return true;
+
+    const auto data = QJsonDocument(rules).toJson();
+    QSaveFile file(m_profile + "/application-displays.json");
+    if (data.size() > 64 * 1024 || QFileInfo(file.fileName()).isSymLink() ||
+        !file.open(QIODevice::WriteOnly) || file.write(data) != data.size() || !file.commit())
+    {
+        emit errorOccurred("The application’s launch display could not be saved.");
+        return false;
+    }
+    m_launchDisplayRules = std::move(rules);
+    return true;
 }
 bool NativeManager::displayArrangementAvailable() const
 {

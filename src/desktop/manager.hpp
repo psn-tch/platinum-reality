@@ -573,6 +573,10 @@ class NativeManager final : public QAbstractListModel
     Q_INVOKABLE QVariantMap snapshot() const;
     // Window menu: the active application's windows, by title (Finder's when the desktop is active).
     Q_INVOKABLE QVariantList windowMenu() const;
+    // Application menu ▸ Open On Display: the monitor an application's new windows open on,
+    // remembered by its app ID and the monitor's EDID (application-displays.json).
+    Q_INVOKABLE QVariantList launchDisplayOptions(qulonglong window) const;
+    Q_INVOKABLE bool setLaunchDisplay(qulonglong window, const QString &output);
     Q_INVOKABLE QString aboutThisComputer() const;
     Q_INVOKABLE QVariantMap computerInformation() const;
     // True once, on a new account's first login: the installer leaves a marker for the Help Center.
@@ -675,6 +679,7 @@ class NativeManager final : public QAbstractListModel
     void forgetClient(QWaylandClient *);
     void removeUnclaimedApplication(frankenstein::policy::ApplicationId);
     QString applicationDisplayName(const QString &key, const QString &title) const;
+    QRect preferredLaunchDisplay(const QString &appId) const;
     void createWindow(QWaylandXdgToplevel *, QWaylandXdgSurface *);
     void updateWindowRelationship(ManagedWindow *);
     void retireWindow(ManagedWindow *);
@@ -747,6 +752,7 @@ class NativeManager final : public QAbstractListModel
     QString m_workspace, m_profile, m_stateFile;
     QFileSystemWatcher *m_launcherWatcher = nullptr;
     bool m_useAllDisplays = false;
+    QJsonObject m_launchDisplayRules;
     frankenstein::policy::State m_state;
     QPointF m_movePointerOrigin;
     qulonglong m_clientMoveWindow = 0;

@@ -13,6 +13,7 @@
 #include <QImage>
 #include <QImageReader>
 #include <QRegularExpression>
+#include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <utility>
@@ -142,12 +143,26 @@ const QRegularExpression &monitorName()
     return name;
 }
 } // namespace
+static constexpr int switcherOrderLimit = 64 * 1024;
+
 AppearanceSettings::AppearanceSettings(QString profile, QObject *parent)
     : QObject(parent), m_profile(QDir(profile).absolutePath()), m_emblem(localEmblem(m_profile)),
       m_blackEmblem(blackEmblem(m_profile, m_emblem)),
       m_wallpaperPath(defaultWallpaperPath())
 {
     m_wallpaper = pictureUrl(m_wallpaperPath);
+    // The Application Switcher's order, as the person dragged it (Rocky, ported in update 57).
+    QFile orderFile(m_profile + "/switcher-order.json");
+    if (orderFile.open(QIODevice::ReadOnly) && orderFile.size() <= switcherOrderLimit)
+    {
+        const auto order = QJsonDocument::fromJson(orderFile.read(switcherOrderLimit + 1)).array();
+        for (const auto &value : order)
+        {
+            const auto key = value.toString();
+            if ((key.startsWith("app:") || key.startsWith("shell:")) && !m_switcherOrder.contains(key))
+                m_switcherOrder.append(key);
+        }
+    }
     QFile input(m_profile + "/appearance.json");
     if (!input.open(QIODevice::ReadOnly) || input.size() > 16 * 1024)
         return;
@@ -413,6 +428,27 @@ bool AppearanceSettings::setHighlight(QString name)
 QVariantMap AppearanceSettings::switcher() const
 {
     return {{"visible", m_switcherVisible}, {"x", m_switcherX}, {"y", m_switcherY}};
+}
+bool AppearanceSettings::setSwitcherOrder(const QStringList &order)
+{
+    if (order == m_switcherOrder)
+        return true;
+    // Applications without an app ID can be moved in this session, but their IDs are temporary.
+    QJsonArray saved;
+    for (const auto &key : order)
+        if (key.startsWith("app:") || key.startsWith("shell:"))
+            saved.append(key);
+    const auto bytes = QJsonDocument(saved).toJson(QJsonDocument::Compact);
+    QSaveFile file(m_profile + "/switcher-order.json");
+    if (bytes.size() > switcherOrderLimit || !QDir().mkpath(m_profile) ||
+        !file.open(QIODevice::WriteOnly) || file.write(bytes) != bytes.size() || !file.commit())
+    {
+        emit errorOccurred("The application switcher order could not be saved.");
+        return false;
+    }
+    m_switcherOrder = order;
+    emit switcherOrderChanged();
+    return true;
 }
 bool AppearanceSettings::setSwitcher(bool visible, int x, int y)
 {

@@ -2939,6 +2939,27 @@ class DesktopTests : public QObject
         QVERIFY(!tool.save(root.path()+"/Cancelled.png"));
         QVERIFY(!QFileInfo::exists(root.path()+"/Cancelled.png"));
     }
+    void switcherOrderKeepsLastingKeysAcrossSessions()
+    {
+        QTemporaryDir root;
+        {
+            AppearanceSettings settings(root.path());
+            QVERIFY(settings.switcherOrder().isEmpty());
+            QSignalSpy changed(&settings,&AppearanceSettings::switcherOrderChanged);
+            const QStringList order{"app:org.mozilla.firefox","transient:7","shell:calculator","app:discord"};
+            QVERIFY(settings.setSwitcherOrder(order));
+            QCOMPARE(settings.switcherOrder(),order); // this session keeps even a temporary ID's place
+            QCOMPARE(changed.count(),1);
+            QVERIFY(settings.setSwitcherOrder(order));
+            QCOMPARE(changed.count(),1);
+        }
+        AppearanceSettings reopened(root.path());
+        QCOMPARE(reopened.switcherOrder(),(QStringList{"app:org.mozilla.firefox","shell:calculator","app:discord"}));
+        QFile file(root.path()+"/switcher-order.json"); QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write(R"(["app:a","app:a","../x",3,"shell:b"])"); file.close();
+        AppearanceSettings cleaned(root.path());
+        QCOMPARE(cleaned.switcherOrder(),(QStringList{"app:a","shell:b"}));
+    }
     void keepAwakePreferenceRetainsItsStateWhenSavingFailsAndAcceptsOldProfiles()
     {
         QTemporaryDir root;
@@ -4249,6 +4270,46 @@ class DesktopTests : public QObject
         QVERIFY(dispatch("launcher"));
         QVERIFY(left.logical.contains(launcher->position().toPoint()));
         QCOMPARE(manager.primaryDisplayRect(), left.logical);
+    }
+    void applicationLaunchDisplayFollowsThePhysicalMonitor()
+    {
+        QTemporaryDir root;
+        QVERIFY(root.isValid());
+        const auto profile = root.filePath("profile");
+        QVERIFY(QDir().mkpath(profile));
+        const DisplayOutput laptop{"eDP-1", {0, 0, 900, 760}};
+        const DisplayOutput television{"DP-10", {900, 0, 1920, 1080}, 1, "normal", QString(32, 'a')};
+        QFile file(profile + "/application-displays.json");
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        const QJsonObject rule{{"output", television.name}, {"edid", television.edid}};
+        const auto data = QJsonDocument(QJsonObject{{"minecraft", rule}, {"org.example.Tool", rule}}).toJson();
+        QCOMPARE(file.write(data), data.size());
+        file.close();
+
+        QQuickView view;
+        view.resize(2820, 1080);
+        NativeManager manager(nullptr, &view, root.path(), profile, {});
+        const auto setLayout = [&](QVector<DisplayOutput> outputs, DisplayLayout::Mode mode) {
+            manager.setDisplayLayout(*DisplayLayout::create(outputs, laptop.name, mode));
+        };
+        setLayout({laptop, television}, DisplayLayout::Mode::Extend);
+        QCOMPARE(manager.preferredLaunchDisplay("Minecraft* 1.20.1"), television.logical);
+        QCOMPARE(manager.preferredLaunchDisplay("org.example.Tool"), television.logical);
+        QVERIFY(manager.preferredLaunchDisplay("org.prismlauncher.PrismLauncher").isEmpty());
+
+        setLayout({laptop}, DisplayLayout::Mode::Extend);
+        QVERIFY(manager.preferredLaunchDisplay("minecraft").isEmpty());
+        auto replacement = television;
+        replacement.edid = QString(32, 'b');
+        setLayout({laptop, replacement}, DisplayLayout::Mode::Extend);
+        QVERIFY(manager.preferredLaunchDisplay("minecraft").isEmpty());
+
+        auto reconnected = television;
+        reconnected.name = "DP-9";
+        setLayout({laptop, reconnected}, DisplayLayout::Mode::Extend);
+        QCOMPARE(manager.preferredLaunchDisplay("Minecraft 1.21.2"), reconnected.logical);
+        setLayout({laptop, reconnected}, DisplayLayout::Mode::Mirror);
+        QVERIFY(manager.preferredLaunchDisplay("minecraft").isEmpty());
     }
     void rescuedWindowsReturnWithTheirMonitorUnlessMoved()
     {

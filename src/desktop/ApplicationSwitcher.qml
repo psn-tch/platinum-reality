@@ -3,7 +3,8 @@ import QtQuick
 // The Application Switcher, torn off the Application menu (drag down past the open menu), as in
 // Mac OS 9.2.2 (captured in the reference VM, 2026-11-04): a small floating palette titled
 // "Applications" with a row for each running application, its icon and name; the one in front
-// is drawn pressed in. Click a row to switch to it. Drag the title strip to move the palette;
+// is drawn pressed in. Click a row to switch to it, or drag it to reorder the list.
+// Drag the title strip to move the palette;
 // the close box puts it away. Where it is, and whether it is shown, is kept in appearance.json.
 Item {
     id: switcher
@@ -12,11 +13,51 @@ Item {
     required property var settings
     // [{id, name, label, icon, active, hidden}] in menu order; label adds where its windows wait, "Steam (2)".
     property var applications: []
+    readonly property var orderedApplications: {
+        const order = settings.switcherOrder
+        const apps = Array.from(applications)
+        if (order.length === 0)
+            return apps
+        return apps.map((app, index) => {
+            const rank = order.indexOf(applicationKey(app))
+            return {app: app, rank: rank < 0 ? order.length + index : rank}
+        }).sort((a, b) => a.rank - b.rank).map(entry => entry.app)
+    }
     signal chosen(var id)
     property rect screenRect: sessionManager.primaryDisplayRect
     property var placement: settings.switcher
     signal placementRequested(bool shown, int x, int y)
     readonly property int rowHeight: 24
+    property int dropIndex: -1
+    onOrderedApplicationsChanged: dropIndex = -1
+    onVisibleChanged: if (!visible) dropIndex = -1
+
+    function applicationKey(app) {
+        return app.orderKey || "transient:" + app.id
+    }
+    function insertionIndex(point) {
+        if (point.x < 0 || point.x >= rows.width || point.y < 0 || point.y > orderedApplications.length * rowHeight)
+            return -1
+        return Math.round(point.y / rowHeight)
+    }
+    function reorder(from, insertion) {
+        if (insertion < 0)
+            return
+        const to = insertion > from ? insertion - 1 : insertion
+        if (from === to)
+            return
+        const visibleKeys = orderedApplications.map(applicationKey)
+        const order = Array.from(settings.switcherOrder)
+        for (const key of visibleKeys)
+            if (order.indexOf(key) < 0)
+                order.push(key)
+        const reordered = visibleKeys.slice()
+        reordered.splice(to, 0, reordered.splice(from, 1)[0])
+        // Apps that are closed or on another display keep their positions in the saved list.
+        let next = 0
+        settings.setSwitcherOrder(order.map(key => visibleKeys.indexOf(key) < 0 ? key : reordered[next++]))
+    }
+
     width: 158; height: 20 + Math.max(1, applications.length) * rowHeight
     visible: placement.visible
     // Kept on the screen, even when the screen got smaller.
@@ -100,9 +141,10 @@ Item {
         // Each row placed by its index, not by a Column: a Column lays new rows out only before
         // the next frame, so a click just after the list changed could reach the row above.
         Item {
+            id: rows
             x: 1; y: 1; width: parent.width - 2; height: parent.height - 2
             Repeater {
-                model: switcher.applications
+                model: switcher.orderedApplications
                 Rectangle {
                     id: row
                     required property var modelData
@@ -132,8 +174,45 @@ Item {
                         text: row.modelData.label || row.modelData.name; textFormat: Text.PlainText; elide: Text.ElideRight
                         font.family:switcher.settings.fontFamily;font.pixelSize: 12; color: row.modelData.hidden ? "#555" : "black"
                     }
-                    MouseArea { id: rowMouse; anchors.fill: parent; onClicked: switcher.chosen(row.modelData.id) }
+                    MouseArea {
+                        id: rowMouse
+                        anchors.fill: parent
+                        property real pressY
+                        property bool reordering: false
+                        cursorShape: reordering ? Qt.ClosedHandCursor : Qt.ArrowCursor
+                        onPressed: function(mouse) {
+                            pressY = mapToItem(rows, mouse.x, mouse.y).y
+                            reordering = false
+                        }
+                        onPositionChanged: function(mouse) {
+                            if (!pressed || switcher.orderedApplications.length < 2)
+                                return
+                            const point = mapToItem(rows, mouse.x, mouse.y)
+                            if (Math.abs(point.y - pressY) >= drag.threshold)
+                                reordering = true
+                            if (reordering)
+                                switcher.dropIndex = switcher.insertionIndex(point)
+                        }
+                        onReleased: function(mouse) {
+                            const insertion = switcher.insertionIndex(mapToItem(rows, mouse.x, mouse.y))
+                            switcher.dropIndex = -1
+                            if (reordering)
+                                switcher.reorder(row.index, insertion)
+                        }
+                        onCanceled: switcher.dropIndex = -1
+                        onClicked: if (!reordering) switcher.chosen(row.modelData.id)
+                    }
                 }
+            }
+            Rectangle {
+                objectName: "application-switcher-drop-line"
+                z: 1
+                y: switcher.dropIndex * switcher.rowHeight - 1
+                width: parent.width
+                height: 3
+                color: "#222"
+                border.color: "white"
+                visible: switcher.dropIndex >= 0
             }
         }
     }

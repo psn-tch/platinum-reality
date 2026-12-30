@@ -2990,6 +2990,73 @@ class NativeTests : public QObject
         QVERIFY(!window("Panel").value("visible").toBool());
         QVERIFY(capture(scene.view,"workspaces-undocked.png"));
     }
+    void openOnDisplayRemembersTheMonitorAnApplicationOpensOn()
+    {
+        // Application menu ▸ Open On Display (Rocky, update 57): new windows of that application
+        // open on the chosen monitor; System Default goes back to the main one.
+        const auto ipc = qEnvironmentVariable("FRANKENSTEIN_HEADLESS_IPC");
+        QVERIFY2(ipc.startsWith("/tmp/platinum-headless."), "Requires owned two-output venue");
+        NativeScene scene;
+        QVERIFY(scene.show());
+        QProcess command;
+        command.start("swaymsg", {"-s", ipc, QString("[pid=%1] fullscreen enable global").arg(QCoreApplication::applicationPid())});
+        QVERIFY(command.waitForFinished(3000));
+        QCOMPARE(command.exitCode(), 0);
+        QTRY_COMPARE(scene.view.size(), QSize(2080, 760));
+        const QString left = "HEADLESS-1", right = "HEADLESS-2";
+        const QRect leftRect(0, 0, 1120, 760), rightRect(1120, 0, 960, 600);
+        const auto layout = DisplayLayout::create({{left, leftRect, 1.5, "normal"}, {right, rightRect, 2, "90"}},
+                                                  left, DisplayLayout::Mode::Extend);
+        QVERIFY(layout);
+        auto &manager = *scene.manager;
+        manager.setDisplayLayout(*layout);
+        QProcess app;
+        app.setProcessEnvironment(scene.childEnvironment());
+        const auto stop = qScopeGuard([&] {
+            if (app.state() != QProcess::NotRunning) { app.kill(); app.waitForFinished(3000); }
+        });
+        const auto open = [&] {
+            if (app.state() != QProcess::NotRunning) { app.kill(); app.waitForFinished(3000); }
+            app.start(QCoreApplication::applicationDirPath() + "/native-probe", {"Placed"});
+            if (!app.waitForStarted())
+                return QVariantMap{};
+            QVariantMap window;
+            for (int attempt = 0; attempt < 200 && window.isEmpty(); ++attempt, QTest::qWait(25))
+                window = first(manager, "Native Probe Placed");
+            QTest::qWait(100); // the first placement settles after the initial fit
+            return first(manager, "Native Probe Placed");
+        };
+        auto window = open();
+        QVERIFY(!window.isEmpty());
+        QVERIFY(leftRect.contains(window.value("x").toInt(), window.value("y").toInt()));
+        auto id = window.value("id").toULongLong();
+        const auto options = manager.launchDisplayOptions(id);
+        QCOMPARE(options.size(), 3);
+        QCOMPARE(options.first().toMap().value("label").toString(), QString("System Default"));
+        QVERIFY(options.first().toMap().value("selected").toBool());
+        // The Application menu lists them, under Open On Display.
+        auto *root = scene.view.rootObject();
+        manager.activate(id);
+        QVariant entries;
+        QVERIFY(QMetaObject::invokeMethod(root, "shellMenuEntries", Q_RETURN_ARG(QVariant, entries),
+                                          Q_ARG(QVariant, root->property("barEntries").toList().size())));
+        const auto commands = entries.value<QJSValue>().toVariant().toList();
+        const auto menu = std::find_if(commands.cbegin(), commands.cend(), [](const QVariant &entry) {
+            return entry.toMap().value("text").toString() == "Open On Display"; });
+        QVERIFY(menu != commands.cend());
+        QCOMPARE(menu->toMap().value("children").toList().size(), 3);
+
+        QVERIFY(manager.setLaunchDisplay(id, right));
+        QVERIFY(!manager.launchDisplayOptions(id).first().toMap().value("selected").toBool());
+        window = open();
+        QVERIFY(!window.isEmpty());
+        QVERIFY2(rightRect.contains(window.value("x").toInt(), window.value("y").toInt()),
+                 qPrintable(QString("%1,%2").arg(window.value("x").toInt()).arg(window.value("y").toInt())));
+        id = window.value("id").toULongLong();
+        QVERIFY(manager.setLaunchDisplay(id, {}));
+        window = open();
+        QVERIFY(leftRect.contains(window.value("x").toInt(), window.value("y").toInt()));
+    }
 #endif
     void initialFullscreenIntentSurvivesTheFirstMappedBuffer()
     {
@@ -8334,6 +8401,35 @@ class NativeTests : public QObject
         QTRY_VERIFY(!manager.desktopActive());
         QTRY_COMPARE(manager.activeApplication(), probeName);
         QVERIFY(capture(scene.view, "native-application-switcher.png"));
+        // Drag a row to reorder the list (Rocky, update 57): the lower row moves above the other,
+        // switches nothing, and the order is saved by app ID.
+        const auto restoreOrder = qScopeGuard([&] { settings->setSwitcherOrder({}); });
+        // The rows are made again when the order changes: look each up by name every time.
+        const auto rowTop = [&](const QString &name) {
+            auto *row = visualItem(scene.view.contentItem(), "application-switcher-" + name);
+            return row ? row->mapToScene({0, 0}).y() : -1.0;
+        };
+        const auto rowPoint = [&](const QString &name, qreal y) {
+            auto *row = visualItem(scene.view.contentItem(), "application-switcher-" + name);
+            return row->mapToScene(QPointF(row->width() / 2, y < 0 ? row->height() / 2 : y)).toPoint();
+        };
+        QVERIFY(rowTop("Finder") >= 0 && rowTop(probeName) >= 0);
+        const bool finderFirst = rowTop("Finder") < rowTop(probeName);
+        const QString upper = finderFirst ? "Finder" : probeName, lower = finderFirst ? probeName : "Finder";
+        const auto from = rowPoint(lower, -1), to = rowPoint(upper, 2);
+        QTest::mousePress(&scene.view, Qt::LeftButton, {}, from);
+        for (int step = 1; step <= 8; ++step)
+        {
+            QTest::mouseMove(&scene.view, from + (to - from) * step / 8);
+            QTest::qWait(16);
+        }
+        QTest::mouseRelease(&scene.view, Qt::LeftButton, {}, to);
+        QTRY_VERIFY(rowTop(lower) >= 0 && rowTop(upper) >= 0 && rowTop(lower) < rowTop(upper));
+        const auto order = settings->switcherOrder();
+        const auto finderAt = order.indexOf("app:org.frankenstein.Finder");
+        QVERIFY2(finderAt >= 0, qPrintable(order.join(' ')));
+        QCOMPARE(finderAt == 0, !finderFirst);
+        QCOMPARE(manager.activeApplication(), probeName); // a drag is not a click
         QDBusInterface probe("org.frankenstein.NativeProbeSwitcher", "/Probe", "org.frankenstein.NativeProbe");
         if (probe.isValid())
             probe.asyncCall("Finish");

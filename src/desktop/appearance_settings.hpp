@@ -3,6 +3,7 @@
 #include <QColor>
 #include <QMap>
 #include <QObject>
+#include <QStringList>
 #include <QUrl>
 #include <QVariantMap>
 
@@ -61,6 +62,7 @@ class AppearanceSettings final : public QObject
     Q_PROPERTY(int caretFlashTime READ caretFlashTime NOTIFY changed)
     // The Application Switcher palette torn off the Application menu: {visible, x, y}.
     Q_PROPERTY(QVariantMap switcher READ switcher NOTIFY changed)
+    Q_PROPERTY(QStringList switcherOrder READ switcherOrder NOTIFY switcherOrderChanged)
   public:
     explicit AppearanceSettings(QString profile, QObject *parent = nullptr);
     int shadeDuration() const
@@ -139,6 +141,7 @@ class AppearanceSettings final : public QObject
     // icon "color" or "black".
     Q_INVOKABLE bool setAppleMenuOption(QString key, QVariant value);
     QVariantMap switcher() const;
+    QStringList switcherOrder() const { return m_switcherOrder; }
     int caretFlashTime() const;
     QString defaultWallpaperPath() const;
     QVariantMap monitorPictures() const;
@@ -154,6 +157,7 @@ class AppearanceSettings final : public QObject
     Q_INVOKABLE bool setGeneralOption(QString key, QVariant value);
     // Shows (at x, y on the primary display) or hides the Application Switcher.
     Q_INVOKABLE bool setSwitcher(bool visible, int x, int y);
+    Q_INVOKABLE bool setSwitcherOrder(const QStringList &order);
     // The computer's time zone, as the system sets it: {id ("America/Denver"), name ("MST"),
     // offset ("7 hours behind UTC")}.
     Q_INVOKABLE QVariantMap timeZone() const;
@@ -176,6 +180,7 @@ class AppearanceSettings final : public QObject
     Q_INVOKABLE QVariantList pictureCollections(QString root) const;
   signals:
     void changed();
+    void switcherOrderChanged();
     void errorOccurred(QString message);
 
   private:
@@ -202,6 +207,7 @@ class AppearanceSettings final : public QObject
     int m_barSize = 100;
     bool m_switcherVisible = false;
     int m_switcherX = 0, m_switcherY = 0;
+    QStringList m_switcherOrder;
     QMap<QString, bool> m_clock{{"visible", true}, {"hours24", false}, {"seconds", false},
                                 {"weekday", false}, {"date", false}, {"flash", false}};
 };
