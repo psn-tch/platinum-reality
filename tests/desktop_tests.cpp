@@ -22,6 +22,7 @@
 #include "desktop/camera_switch.hpp"
 #include "desktop/startup_disk.hpp"
 #include "desktop/speech.hpp"
+#include "desktop/locations.hpp"
 #include "desktop/system_sounds.hpp"
 #include "desktop/startup_items.hpp"
 #include "desktop/keychain_service.hpp"
@@ -3998,6 +3999,144 @@ class DesktopTests : public QObject
         QVERIFY(view.grabWindow().save(QCoreApplication::applicationDirPath() + "/artifacts/sound-alerts.png"));
         QTest::keyClick(&view, Qt::Key_Escape);
         QTRY_VERIFY(!panel->property("visible").toBool());
+    }
+    // Location Manager's store: named sets of settings, one current; names checked; only known settings
+    // kept from the file.
+    void locationsKeepNamedSetsOfSettings()
+    {
+        QTemporaryDir root;
+        QVERIFY(root.isValid());
+        {
+            Locations locations(root.path());
+            QVERIFY(locations.names().isEmpty());
+            QVERIFY(locations.create("Home"));
+            QVERIFY(!locations.create("Home"));
+            QVERIFY(locations.error().contains("already"));
+            QVERIFY(!locations.create("  "));
+            QVERIFY(!locations.create(" padded"));
+            QVERIFY(locations.setSetting("Home", "network", QVariantMap{{"name", "1121 5G"}}));
+            QVERIFY(locations.setSetting("Home", "sound", QVariantMap{{"volume", 40}}));
+            QVERIFY(!locations.setSetting("Home", "printer", QVariantMap{{"name", "x"}}));
+            QVERIFY(locations.duplicate("Home", "TV"));
+            QVERIFY(locations.setSetting("TV", "sound", QVariant()));
+            QVERIFY(locations.setCurrent("TV"));
+            QVERIFY(locations.rename("TV", "Living Room"));
+            QCOMPARE(locations.current(), QString("Living Room"));
+            QCOMPARE(locations.names(), (QStringList{"Home", "Living Room"}));
+            QCOMPARE(locations.settings("Living Room").keys(), QStringList{"network"});
+            QVERIFY(!locations.setCurrent("Gone"));
+            locations.setTimeZone("Not/AZone");
+            QVERIFY(locations.error().contains("not known"));
+        }
+        QFile file(root.filePath("locations.json"));
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        auto saved = QJsonDocument::fromJson(file.readAll()).object();
+        file.close();
+        auto all = saved["locations"].toObject();
+        auto home = all["Home"].toObject();
+        home["unknown"] = 1;
+        all["Home"] = home;
+        all[" bad"] = QJsonObject{};
+        saved["locations"] = all;
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write(QJsonDocument(saved).toJson());
+        file.close();
+        Locations reopened(root.path());
+        QCOMPARE(reopened.names(), (QStringList{"Home", "Living Room"}));
+        QCOMPARE(reopened.current(), QString("Living Room"));
+        QCOMPARE(reopened.settings("Home").keys(), (QStringList{"network", "sound"}));
+        QCOMPARE(reopened.settings("Home").value("sound").toMap().value("volume").toInt(), 40);
+        QVERIFY(reopened.remove("Living Room"));
+        QCOMPARE(reopened.current(), QString());
+    }
+    // The Location Manager panel over stand-in Wi-Fi and sound services: a new location takes each
+    // checked setting from its control panel; choosing it as Current Location applies them; Edit
+    // opens the setting's panel and takes the value again on the way back.
+    void locationManagerSavesAndAppliesALocation()
+    {
+        QTemporaryDir root;
+        QVERIFY(root.isValid());
+        QQuickView view;
+        view.resize(1120, 760);
+        NativeManager manager(nullptr, &view, root.filePath("ws"), root.filePath("desktop-profile"), {});
+        view.rootContext()->setContextProperty("manager", &manager);
+        view.setSource(QUrl("qrc:/desktop/src/desktop/Desktop.qml"));
+        QVERIFY(view.status() != QQuickView::Error);
+        const auto clearView = qScopeGuard([&] { view.setSource({}); });
+        view.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&view));
+        auto *panel = view.rootObject()->findChild<QObject *>("location-manager-panel");
+        QVERIFY(panel);
+        QQmlComponent fakes(view.engine());
+        fakes.setData("import QtQuick\n"
+                      "Item {\n"
+                      "  property QtObject wifi: QtObject {\n"
+                      "    property var networks: [{path: '/net/1', name: '1121 5G', connected: true, known: true},\n"
+                      "                            {path: '/net/2', name: 'Other', connected: false, known: true}]\n"
+                      "    property string joined: ''\n"
+                      "    function connectNetwork(path) { joined = path } }\n"
+                      "  property QtObject audio: QtObject {\n"
+                      "    property var state: ({outputs: [{name: 'sink', volume: 40}], defaultOutput: 'sink'})\n"
+                      "    property var set: []\n"
+                      "    function refresh() {}\n"
+                      "    function setVolume(kind, name, value) { set = [kind, name, value] } }\n"
+                      "}\n", QUrl("qrc:/fake-services.qml"));
+        std::unique_ptr<QObject> services(fakes.create());
+        QVERIFY2(services, qPrintable(fakes.errorString()));
+        auto *wifi = services->property("wifi").value<QObject *>();
+        auto *audio = services->property("audio").value<QObject *>();
+        QVERIFY(panel->setProperty("wifi", QVariant::fromValue(wifi)));
+        QVERIFY(panel->setProperty("audio", QVariant::fromValue(audio)));
+        QVERIFY(QMetaObject::invokeMethod(view.rootObject(), "dispatchShellCommand", Q_ARG(QVariant, "location-manager"), Q_ARG(QVariant, QVariant())));
+        QTRY_VERIFY(panel->property("opened").toBool());
+        const auto item = [&](const QString &name) { view.grabWindow(); return visualItem(view.contentItem(), name); };
+        const auto click = [&](const QString &name) {
+            auto *target = item(name);
+            if (!target || !target->isVisible()) return false;
+            QTest::mouseClick(&view, Qt::LeftButton, {}, target->mapToScene(QPointF(target->width() / 2, target->height() / 2)).toPoint());
+            return true;
+        };
+        QVERIFY(click("location-edit-locations"));
+        QTRY_VERIFY(panel->property("editing").toBool());
+        QVERIFY(click("location-new"));
+        QTRY_VERIFY(item("location-name") && item("location-name")->isVisible());
+        QCOMPARE(item("location-name")->property("text").toString(), QString("My Location"));
+        QVERIFY(item("location-name")->setProperty("text", "Home"));
+        QVERIFY(click("location-name-save"));
+        auto *locations = qobject_cast<Locations *>(manager.locations());
+        QTRY_COMPARE(locations->names(), QStringList{"Home"});
+        QCOMPARE(panel->property("edited").toString(), QString("Home"));
+        QVERIFY(click("location-check-network"));
+        QVERIFY(click("location-check-sound"));
+        QTRY_COMPARE(locations->settings("Home").keys(), (QStringList{"network", "sound"}));
+        QCOMPARE(locations->settings("Home").value("network").toMap().value("name").toString(), QString("1121 5G"));
+        QTRY_VERIFY(item("location-setting-info")->property("text").toString().contains("40%"));
+        QVERIFY(view.grabWindow().save(QCoreApplication::applicationDirPath() + "/artifacts/location-manager.png"));
+        // Elsewhere: another network and a louder sound. Choosing Home puts both back.
+        QVERIFY(wifi->setProperty("networks", QVariantList{
+            QVariantMap{{"path", "/net/1"}, {"name", "1121 5G"}, {"connected", false}, {"known", true}},
+            QVariantMap{{"path", "/net/2"}, {"name", "Other"}, {"connected", true}, {"known", true}}}));
+        QVERIFY(QMetaObject::invokeMethod(panel, "switchTo", Q_ARG(QVariant, "Home")));
+        QCOMPARE(wifi->property("joined").toString(), QString("/net/1"));
+        QCOMPARE(audio->property("set").toList(), (QVariantList{"output", "sink", 40}));
+        QCOMPARE(locations->current(), QString("Home"));
+        // Edit opens the Sound panel; the level set there is taken on the way back.
+        QVERIFY(click("location-setting-sound"));
+        QVERIFY(click("location-edit"));
+        auto *controlPanels = view.rootObject()->findChild<QObject *>("control-panels-window");
+        QTRY_COMPARE(controlPanels->property("current").toString(), QString("sound"));
+        QVERIFY(audio->setProperty("state", QVariantMap{{"outputs", QVariantList{QVariantMap{{"name", "sink"}, {"volume", 65}}}},
+                                                        {"defaultOutput", "sink"}}));
+        QVERIFY(QMetaObject::invokeMethod(view.rootObject(), "dispatchShellCommand", Q_ARG(QVariant, "location-manager"), Q_ARG(QVariant, QVariant())));
+        QTRY_COMPARE(locations->settings("Home").value("sound").toMap().value("volume").toInt(), 65);
+        // A network that isn't in range is said, not joined.
+        QVERIFY(wifi->setProperty("networks", QVariantList{}));
+        QVERIFY(wifi->setProperty("joined", QString()));
+        QVERIFY(QMetaObject::invokeMethod(panel, "switchTo", Q_ARG(QVariant, "Home")));
+        QCOMPARE(wifi->property("joined").toString(), QString());
+        QTRY_VERIFY(item("location-message")->property("text").toString().contains("not in range"));
+        QVERIFY(QMetaObject::invokeMethod(panel, "switchTo", Q_ARG(QVariant, "")));
+        QCOMPARE(locations->current(), QString());
     }
     // Speech (Lily Hewitt, 2026-12-30), over a stand-in espeak-ng that writes down what it is asked to
     // say: espeak-ng's named variants are the voices in the person's language; the speaker button

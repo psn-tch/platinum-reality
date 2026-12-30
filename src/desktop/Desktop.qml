@@ -382,6 +382,7 @@ Rectangle {
         else if(action==="memory")memoryPanel.edit()
         else if(action==="startup-disk")startupDiskPanel.edit()
         else if(action==="speech")speechPanel.edit()
+        else if(action==="location-manager")locationManagerPanel.edit()
         else if(action==="text")textPanel.edit()
         else if(action==="calculator")calculator.open()
         else if(action==="asset-importer")assetImporter.open()
@@ -713,6 +714,7 @@ Rectangle {
                     panel("Fingerprints…","fingerprints"),
                     panel("Keyboard…","keyboard"),
                     {text:"Launcher",action:"launcher",glyph:"control-panel",icon:icon("launcher")},
+                    panel("Location Manager…","location-manager"),
                     panel("Memory…","memory"),
                     panel("Monitors…","monitors"),
                     panel("Mouse & Trackpad…","mouse"),
@@ -2528,6 +2530,8 @@ Rectangle {
         // Listed only on a computer whose Handheld Daemon can hide its built-in controller.
         HandheldPanel {id:handheldPanel;service:manager ? manager.handheld : null}
         KeyboardPanel {id:keyboardPanel;settings:manager.input}
+        LocationManagerPanel {id:locationManagerPanel;locations:manager.locations;wifi:wifiAlert.service;audio:soundPanel.service
+            appearance:desktop.appearance;startupItems:manager.startupItems}
         MemoryPanel {id:memoryPanel;info:manager.memoryInfo}
         MonitorsPanel {id:monitorsPanel;sessionManager:manager}
         MousePanel {id:mousePanel;settings:manager.input}

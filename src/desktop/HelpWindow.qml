@@ -162,6 +162,9 @@ FocusScope {
             "and how fast keys repeat when held down.</li>" +
             "<li><b>Launcher</b>: a window of buttons for the applications, folders and documents you use most " +
             "(see <a href=\"topic:launcher\">Launcher</a>).</li>" +
+            "<li><b>Location Manager</b>: save this computer's Wi-Fi network, sound level, time zone and " +
+            "Extensions Manager set as a location (Edit Locations, New…, then check each setting), and choose " +
+            "it as the Current Location to put them all back, at home, at work or by the TV.</li>" +
             "<li><b>Memory</b>: the disk cache, virtual memory (swap) and the RAM disk (/tmp), as Linux " +
             "manages them.</li>" +
             "<li><b>Monitors</b>: turn screens on or off, and change resolution, rotation, size and " +
@@ -175,8 +178,21 @@ FocusScope {
             "<li><b>Sound</b>: alert sounds, microphones, speakers (each connected screen is one too, for a " +
             "TV's speakers), Main Volume and the startup sound. " +
             "<b>Mac sounds only</b> removes the Arch and KDE desktop sounds (or downloads them again).</li>" +
+            "<li><b>Speech</b>: a voice and how fast it speaks, and Talking Alerts: an alert still open after " +
+            "a wait is read aloud. Needs espeak-ng (the App Store has it).</li>" +
+            "<li><b>Startup Disk</b>: the system this computer starts up from (see " +
+            "<a href=\"topic:startup-disk\">Startup Disk</a>).</li>" +
             "<li><b>Text</b>: how programs sort text and change its case, from the languages installed on this " +
             "computer. Programs use a new choice after you next log in.</li></ul>"},
+        {id: "startup-disk", title: "Startup Disk", body:
+            "<h3>Startup Disk</h3>" +
+            "<p>Choose <b>Apple menu ▸ Control Panels ▸ Startup Disk</b>. The list shows the systems on this " +
+            "computer's boot menu, with their versions; the highlighted one is the startup disk, and a green " +
+            "light marks the one running now.</p>" +
+            "<p>Click a system to start up from it from now on. That changes the boot menu, so it asks for an " +
+            "administrator's password. Click <b>Restart</b> to restart into it now.</p>" +
+            "<p>If the computer won't start the system you chose, hold the Space bar while it starts to see " +
+            "the boot menu, and choose another.</p>"},
         {id: "favorites", title: "Favorites", body:
             "<h3>Favorites</h3>" +
             "<p>Select items on the desktop or in a Finder window and choose <b>File ▸ Add To Favorites</b> " +

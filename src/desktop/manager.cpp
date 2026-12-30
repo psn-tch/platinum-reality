@@ -209,6 +209,8 @@ NativeManager::NativeManager(QWaylandQuickCompositor *c, QQuickView *v, QString 
     // Apple System Profiler. Tests name a folder of etc/, proc/ and sys/ fixtures.
     m_systemProfile = new SystemProfile(qEnvironmentVariable("FRANKENSTEIN_PROFILE_ROOT"), this);
     m_power = new PowerControl(hostBluetooth ? QDBusConnection::systemBus() : QDBusConnection(QString()), this);
+    // Location Manager: its time zone through systemd-timedated, never from a test.
+    m_locations = new Locations(m_profile, hostBluetooth ? QDBusConnection::systemBus() : QDBusConnection(QString()), this);
     connect(m_power, &PowerControl::lockFailed, this, &NativeManager::errorOccurred);
     connect(m_power, &PowerControl::finished, this, [this](bool ok, const QString &error)
             {
@@ -1683,7 +1685,8 @@ QUrl NativeManager::applicationIcon(QString identity, int size) const
         {"shell:software-update", {"software-update", "system-software-update"}},
         {"shell:sound", {"sound", "preferences-desktop-sound"}},
         {"shell:startup-disk", {"startup-disk", "drive-harddisk"}},
-        {"shell:speech", {"speech", "preferences-desktop-text-to-speech"}}
+        {"shell:speech", {"speech", "preferences-desktop-text-to-speech"}},
+        {"shell:location-manager", {"location-manager", "preferences-system-network"}}
     };
     QImage image;
     const auto known = classic.constFind(identity);
