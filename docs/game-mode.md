@@ -65,6 +65,13 @@ scope, or Steam's), so the controller moves only the menu.
 If the launcher doesn't answer Command-Option-Escape, the supervisor ends Game Mode, as before;
 so does `platinum-reality-session --control <runtime>/control exit-game` from another terminal.
 
+**Command-Q** quits the game in front, as it quits an application in Mac OS 9 (many games, such as
+GTA VI through its wrappers, have no way out of their own; Lily asked on 2026-12-30). Sway keeps it
+as it keeps Command-Option-Escape, so the game never sees it, and the supervisor passes it to the
+launcher as Quit Game; in the library it does nothing. `--control … quit-game` does the same.
+**Quit Game** asks the game's scope to end (SIGTERM) and, five seconds later, ends whatever is
+still in it (SIGKILL), since wrappers under Proton can ignore being asked.
+
 ## What changes while Game Mode runs, and is undone
 
 - The desktop and its applications are closed: the memory they used is free.

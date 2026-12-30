@@ -284,8 +284,12 @@ class RestartDesktopTests(unittest.TestCase):
         self.assertNotIn('PLATINUM_SESSION_CONTROL', launched['environment'])
         self.assertEqual(launched['environment']['XDG_RUNTIME_DIR'], str(self.runtime))
         self.assertEqual(wait(lambda: (stage / 'power').read_text() == 'performance', 10), True)
-        # Return to Desktop: the launcher leaves, Gamescope ends, the power profile comes back.
         self.assertTrue(wait(lambda: os.path.exists(socket_path), 10))
+        # Command-Q, or the same from another terminal: the launcher quits its game and stays.
+        self.assertEqual(self.control(state, 'quit-game').returncode, 0)
+        self.assertEqual((stage / 'launcher-commands').read_text(), 'quit-game\n')
+        self.assertTrue(self.read(state).get('game_mode'))
+        # Return to Desktop: the launcher leaves, Gamescope ends, the power profile comes back.
         with socket.socket(socket.AF_UNIX) as peer:
             peer.connect(socket_path)
             peer.sendall(b'return\n')

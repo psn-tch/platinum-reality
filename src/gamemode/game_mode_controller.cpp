@@ -440,7 +440,13 @@ void GameModeController::quitGame()
     freeze(false);
     if (!m_unit.isEmpty())
     {
-        QProcess::execute(QStringLiteral("systemctl"), {"--user", "kill", "--signal=SIGTERM", m_unit + ".scope"});
+        const QString scope = m_unit + ".scope";
+        QProcess::execute(QStringLiteral("systemctl"), {"--user", "kill", "--signal=SIGTERM", scope});
+        // Wrappers under Proton can ignore being asked (GTA VI's, 2026-12-30): five seconds, then not asked.
+        QTimer::singleShot(5000, this, [this, scope] {
+            if (m_state == "stopping" && m_unit + ".scope" == scope)
+                QProcess::execute(QStringLiteral("systemctl"), {"--user", "kill", "--signal=SIGKILL", scope});
+        });
     }
     else if (!m_steamGameId.isEmpty())
     {
@@ -470,6 +476,7 @@ void GameModeController::quitGame()
     else if (m_process)
     {
         m_process->terminate();
+        QTimer::singleShot(5000, m_process, [process = m_process.data()] { process->kill(); });
     }
     setQuickMenuOpen(false);
     m_sinceStop.start();

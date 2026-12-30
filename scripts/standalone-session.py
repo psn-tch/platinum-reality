@@ -1905,6 +1905,7 @@ def run(options):
             # does and exited with GAME_MODE_EXIT. Gamescope runs the game alone on Sway, which
             # keeps the screens, input, the lock and sleep; a new desktop reopens the applications.
             exit_game_key = "Mod4+Mod1+Escape"  # Command-Option-Escape, as Force Quit in Mac OS 9
+            quit_game_key = "Mod4+q"  # Command-Q quits the game in front, as an application in Mac OS 9
 
             def sway_command(command):
                 try:
@@ -1984,6 +1985,8 @@ def run(options):
                                 f"output {main} adaptive_sync on"):
                             restore["adaptive"] = main
                 sway_command(f"bindsym --inhibited --no-repeat {exit_game_key} nop platinum-exit-game")
+                # Many games have no way out of their own (GTA VI through its wrappers, 2026-12-30).
+                sway_command(f"bindsym --inhibited --no-repeat {quit_game_key} nop platinum-quit-game")
                 # A controller moves no pointer or keys Sway sees: keep the screen on while it's in front.
                 sway_command('for_window [app_id="gamescope"] inhibit_idle focus')
                 # A transient scope holds every process the game starts, so ending it ends them all.
@@ -2010,13 +2013,13 @@ def run(options):
                      + (f"; {freed} MiB more memory than before the desktop closed" if freed is not None else ""))
                 return process
 
-            def game_menu(path):
-                """Ask the Game Mode launcher to open (or close) its quick menu."""
+            def tell_launcher(path, command):
+                """Ask the Game Mode launcher to open (or close) its quick menu, or quit its game."""
                 try:
                     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as peer:
                         peer.settimeout(1)
                         peer.connect(str(path))
-                        peer.sendall(b"menu\n")
+                        peer.sendall(command + b"\n")
                         return peer.recv(16).startswith(b"ok")
                 except OSError as error:
                     note(f"game: the launcher didn't answer: {error}")
@@ -2028,6 +2031,7 @@ def run(options):
                 if restore.get("adaptive"):
                     sway_command(f"output {restore['adaptive']} adaptive_sync off")
                 sway_command(f"unbindsym --inhibited --no-repeat {exit_game_key}")
+                sway_command(f"unbindsym --inhibited --no-repeat {quit_game_key}")
 
             def user_manager_environment():
                 # The person's systemd --user, not this session's private runtime.
@@ -2055,6 +2059,17 @@ def run(options):
                 except subprocess.TimeoutExpired:
                     stop_owned(game["process"], group=True)
                 return True
+
+            def quit_game(reason):
+                """Command-Q or `platinum-reality-session --control … quit-game`: the launcher quits
+                its game and stays (nothing happens in its library); without the launcher the one
+                game is Game Mode, and ends it."""
+                if not game:
+                    return False
+                if game.get("control"):
+                    note(f"game: quit the game in front ({reason})")
+                    return tell_launcher(game["control"], b"quit-game")
+                return stop_game(reason)
 
             def end_game():
                 """The game ended (or was ended): undo every change, and clean up what it left."""
@@ -2228,8 +2243,10 @@ def run(options):
                             elif event.get("binding", {}).get("command") == "nop platinum-exit-game":
                                 # In the launcher it opens the quick menu (Quit Game, Return to Desktop);
                                 # a launcher that doesn't answer is ended, as a game that won't quit.
-                                if not (game and game.get("control") and game_menu(game["control"])):
+                                if not (game and game.get("control") and tell_launcher(game["control"], b"menu")):
                                     stop_game("Command-Option-Escape")
+                            elif event.get("binding", {}).get("command") == "nop platinum-quit-game":
+                                quit_game("Command-Q")
                             elif event.get("binding", {}).get("command") == "nop platinum-lock":
                                 note("lock: Ctrl+Alt+L")
                                 # Also a recovery key for an unresponsive lock UI; a second
@@ -2249,6 +2266,8 @@ def run(options):
                                         ok = lock()
                                     elif command == b"exit-game\n":
                                         ok = stop_game("control request")
+                                    elif command == b"quit-game\n":
+                                        ok = quit_game("control request")
                                     elif command == b"resume\n":
                                         note("lock: after-resume refresh request")
                                         ok = lock(refresh=True)
@@ -2441,7 +2460,7 @@ def adopt_previous_name(data):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--control", type=Path, help="Send lock/resume/status/logout or experimental primary choice to an owned session")
-    parser.add_argument("command", nargs="?", choices=("lock", "resume", "status", "logout", "primary", "exit-game"))
+    parser.add_argument("command", nargs="?", choices=("lock", "resume", "status", "logout", "primary", "exit-game", "quit-game"))
     parser.add_argument("connector", nargs="?")
     parser.add_argument("--launcher", type=Path, help="Qualified installed/staged platinum-reality launcher")
     parser.add_argument("--nested-check", action="store_true")
