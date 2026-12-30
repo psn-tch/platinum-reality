@@ -56,6 +56,16 @@ class SourceChecks(unittest.TestCase):
         for drop_in in etc.glob('plymouth-quit*.service.d/*.conf'):
             self.assertNotIn('--retain-splash', drop_in.read_text(), drop_in)
 
+    def test_font_cache_is_rebuilt_before_the_login_screen(self):
+        # The image's cache is stale (SOURCE_DATE_EPOCH times): Log In fell back to a monospace face.
+        system = HERE/'profile/airootfs/etc/systemd/system'
+        unit = (system/'platinum-font-cache.service').read_text()
+        self.assertIn('ExecStart=/usr/bin/fc-cache --system-only --force', unit)
+        self.assertIn('Before=display-manager.service getty@tty1.service', unit)
+        link = system/'multi-user.target.wants/platinum-font-cache.service'
+        self.assertTrue(link.is_symlink())
+        self.assertEqual(os.readlink(link), '../platinum-font-cache.service')
+
     def test_live_entries_keep_the_boot_medium_mounted(self):
         # archiso's copytoram=auto copies off any non-optical medium (a USB stick) and
         # unmounts /run/archiso/bootmnt, which the Installer reads (Lily's potato, 2026-11-10).

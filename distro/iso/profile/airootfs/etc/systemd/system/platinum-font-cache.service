@@ -1,0 +1,19 @@
+[Unit]
+Description=Rebuild the font cache once, before the login screen
+# The image's files carry SOURCE_DATE_EPOCH times, which leaves the cache built during the image
+# build stale; fontconfig 2.19 then knows only some fonts (the 1.2 candidate's Log In in
+# Adwaita Mono, 2026-12-30). Once per system: the live disk at each start (its /var is new), an
+# installed one at its first start; later font packages rebuild the cache themselves.
+DefaultDependencies=no
+After=local-fs.target
+Before=display-manager.service getty@tty1.service
+ConditionPathExists=/usr/bin/fc-cache
+ConditionPathExists=!/var/cache/fontconfig/.platinum-rebuilt
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/fc-cache --system-only --force
+ExecStartPost=/usr/bin/touch /var/cache/fontconfig/.platinum-rebuilt
+
+[Install]
+WantedBy=multi-user.target
