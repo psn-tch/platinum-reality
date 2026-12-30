@@ -380,6 +380,7 @@ Rectangle {
         else if(action==="numbers")numbersPanel.edit()
         else if(action==="control-strip-panel")controlStripPanel.edit()
         else if(action==="memory")memoryPanel.edit()
+        else if(action==="startup-disk")startupDiskPanel.edit()
         else if(action==="text")textPanel.edit()
         else if(action==="calculator")calculator.open()
         else if(action==="asset-importer")assetImporter.open()
@@ -719,6 +720,7 @@ Rectangle {
                     panel("Quick Controls…","quick-controls"),
                     panel("Software Update…","software-update"),
                     panel("Sound…","sound"),
+                    panel("Startup Disk…","startup-disk"),
                     panel("Text…","text")]),
                 // Favorites, as 9.2.2's: the items added with File ▸ Add To Favorites (choosing the folder
                 // itself, with submenus off, opens the Favorites folder, where they can be removed).
@@ -2533,6 +2535,7 @@ Rectangle {
         NumbersPanel {id:numbersPanel;settings:manager.localeSettings}
         QuickControls {id:quickControls;service:manager.systemControls;bluetooth:bluetoothPanel.service}
         SoundPanel {id:soundPanel;service:manager.audio;alertSounds:manager.alertSounds;startupSound:manager.startupSound;systemSounds:manager.systemSounds}
+        StartupDiskPanel {id:startupDiskPanel;disk:manager.startupDisk;sessionManager:manager}
         TextPanel {id:textPanel;settings:manager.localeSettings}
     }
     // A silent alert (alert volume 0, or no sound player) flashes the menu bar, as Mac OS 9 did.

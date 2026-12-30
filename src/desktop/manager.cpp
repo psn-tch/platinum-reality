@@ -172,6 +172,10 @@ NativeManager::NativeManager(QWaylandQuickCompositor *c, QQuickView *v, QString 
     m_systemSounds = new SystemSounds(hostCamera ? QCoreApplication::applicationDirPath() + "/platinum-system-sounds"
                                                  : qEnvironmentVariable("FRANKENSTEIN_SYSTEM_SOUNDS_HELPER"),
                                       hostCamera ? QStringList{"pkexec"} : QStringList(), this);
+    // Startup Disk: the same, with its own root helper; tests name a stand-in for it.
+    m_startupDisk = new StartupDisk(hostCamera ? QCoreApplication::applicationDirPath() + "/platinum-startup-disk"
+                                               : qEnvironmentVariable("FRANKENSTEIN_STARTUP_DISK_HELPER"),
+                                    hostCamera ? QStringList{"pkexec"} : QStringList(), this);
     // Extensions Manager. Tests name their own folders, so no test reads or starts the host's items.
     {
         const auto system = QProcessEnvironment::systemEnvironment();
@@ -1674,7 +1678,8 @@ QUrl NativeManager::applicationIcon(QString identity, int size) const
         {"shell:network", {"network", "preferences-system-network"}},
         {"shell:quick-controls", {"quick-controls", "preferences-system"}},
         {"shell:software-update", {"software-update", "system-software-update"}},
-        {"shell:sound", {"sound", "preferences-desktop-sound"}}
+        {"shell:sound", {"sound", "preferences-desktop-sound"}},
+        {"shell:startup-disk", {"startup-disk", "drive-harddisk"}}
     };
     QImage image;
     const auto known = classic.constFind(identity);

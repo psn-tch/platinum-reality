@@ -1,0 +1,38 @@
+#!/usr/bin/python3 -I
+"""Startup Disk's helper (docs/startup-disk.md). JSON lines out.
+Usage: platinum-startup-disk list
+       platinum-startup-disk set-default ENTRY   (through pkexec: an administrator's password)"""
+import json
+import os
+import sys
+
+# Its module lies beside it (/usr/lib/platinum-reality, root's own folder, once installed).
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+import platinum_startup_disk  # noqa: E402
+
+
+def report(message):
+    print(json.dumps(message), flush=True)
+
+
+def main(arguments):
+    os.umask(0o022)
+    try:
+        if arguments == ['list']:
+            report({'entries': platinum_startup_disk.entries()})
+            return 0
+        if len(arguments) != 2 or arguments[0] != 'set-default':
+            report({'error': __doc__.split('\n', 1)[1]})
+            return 2
+        if os.geteuid() != 0:
+            report({'error': 'Choosing the startup disk needs an administrator.'})
+            return 1
+        report({'done': True, 'entries': platinum_startup_disk.set_default(arguments[1])})
+        return 0
+    except platinum_startup_disk.StartupDiskError as problem:
+        report({'error': str(problem)})
+        return 1
+
+
+if __name__ == '__main__':
+    sys.exit(main(sys.argv[1:]))

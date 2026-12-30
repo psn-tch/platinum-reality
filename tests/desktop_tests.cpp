@@ -20,6 +20,7 @@
 #include "desktop/window_move_outline.hpp"
 #include "desktop/printer_selector.hpp"
 #include "desktop/camera_switch.hpp"
+#include "desktop/startup_disk.hpp"
 #include "desktop/system_sounds.hpp"
 #include "desktop/startup_items.hpp"
 #include "desktop/keychain_service.hpp"
@@ -3996,6 +3997,69 @@ class DesktopTests : public QObject
         QVERIFY(view.grabWindow().save(QCoreApplication::applicationDirPath() + "/artifacts/sound-alerts.png"));
         QTest::keyClick(&view, Qt::Key_Escape);
         QTRY_VERIFY(!panel->property("visible").toBool());
+    }
+    // Startup Disk (Lily Hewitt, 2026-12-30), over a stand-in helper that keeps the boot menu in a file:
+    // the systems with their versions, the default highlighted; clicking another makes it the default,
+    // a dismissed password box (pkexec's 126) changes nothing and says nothing.
+    void startupDiskChoosesTheSystemToStartUpFrom()
+    {
+        QTemporaryDir root;
+        QVERIFY(root.isValid());
+        const auto state = root.filePath("default");
+        QFile helper(root.filePath("platinum-startup-disk"));
+        QVERIFY(helper.open(QIODevice::WriteOnly));
+        helper.write("import json, os, sys\n"
+                     "state = " + QJsonDocument(QJsonArray{state}).toJson(QJsonDocument::Compact).mid(1).chopped(1) + "\n"
+                     "chosen = open(state).read() if os.path.exists(state) else 'arch-linux.efi'\n"
+                     "if sys.argv[1] == 'set-default':\n"
+                     "    if os.path.exists(state + '.cancel'): sys.exit(126)\n"
+                     "    chosen = sys.argv[2]; open(state, 'w').write(chosen)\n"
+                     "systems = [('arch-linux.efi', 'Platinum Dreams', '7.3.11-arch1-2'), ('auto-windows', 'Windows Boot Manager', '')]\n"
+                     "print(json.dumps({'entries': [{'id': i, 'title': t, 'version': v, 'default': i == chosen,\n"
+                     "                               'current': i == 'arch-linux.efi'} for i, t, v in systems]}))\n");
+        helper.close();
+        const QByteArray previous = qgetenv("FRANKENSTEIN_STARTUP_DISK_HELPER");
+        const auto restore = qScopeGuard([&] { qputenv("FRANKENSTEIN_STARTUP_DISK_HELPER", previous); });
+        qputenv("FRANKENSTEIN_STARTUP_DISK_HELPER", helper.fileName().toUtf8());
+        QQuickView view;
+        view.resize(1120, 760);
+        NativeManager manager(nullptr, &view, root.filePath("ws"), root.filePath("desktop-profile"), {});
+        auto *disk = qobject_cast<StartupDisk *>(manager.startupDisk());
+        QVERIFY(disk && disk->available());
+        view.rootContext()->setContextProperty("manager", &manager);
+        view.setSource(QUrl("qrc:/desktop/src/desktop/Desktop.qml"));
+        QVERIFY(view.status() != QQuickView::Error);
+        const auto clearView = qScopeGuard([&] { view.setSource({}); });
+        view.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&view));
+        const auto item = [&](const QString &name) { view.grabWindow(); return visualItem(view.contentItem(), name); };
+        auto *panel = view.rootObject()->findChild<QObject *>("startup-disk-panel");
+        QVERIFY(panel);
+        QVERIFY(QMetaObject::invokeMethod(view.rootObject(), "dispatchShellCommand", Q_ARG(QVariant, "startup-disk"), Q_ARG(QVariant, QVariant())));
+        QTRY_VERIFY(panel->property("opened").toBool());
+        QTRY_COMPARE(disk->entries().size(), 2);
+        QQuickItem *windows = nullptr;
+        QTRY_VERIFY((windows = item("startup-disk-entry-auto-windows")) && windows->isVisible());
+        const auto chosen = [&] {
+            for (const auto &entry : disk->entries())
+                if (entry.toMap().value("default").toBool()) return entry.toMap().value("id").toString();
+            return QString();
+        };
+        QCOMPARE(chosen(), QString("arch-linux.efi"));
+        QVERIFY(view.grabWindow().save(QCoreApplication::applicationDirPath() + "/artifacts/startup-disk.png"));
+        // A dismissed password box: nothing changes, nothing is said.
+        QFile cancel(state + ".cancel");
+        QVERIFY(cancel.open(QIODevice::WriteOnly));
+        cancel.close();
+        QTest::mouseClick(&view, Qt::LeftButton, {}, windows->mapToScene(QPointF(60, 10)).toPoint());
+        QTRY_VERIFY(!disk->changing());
+        QCOMPARE(chosen(), QString("arch-linux.efi"));
+        QCOMPARE(disk->error(), QString());
+        QVERIFY(cancel.remove());
+        QTest::mouseClick(&view, Qt::LeftButton, {}, windows->mapToScene(QPointF(60, 10)).toPoint());
+        QTRY_VERIFY(!disk->changing());
+        QTRY_COMPARE(chosen(), QString("auto-windows"));
+        QCOMPARE(disk->error(), QString());
     }
     // Sound ▸ Alert Sounds ▸ Mac sounds only (Lily Hewitt, 2026-11-12), over a stand-in helper that keeps
     // the state in a file: checking it removes the desktop sounds, unchecking downloads them again, and a

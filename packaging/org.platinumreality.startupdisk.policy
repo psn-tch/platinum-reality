@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE policyconfig PUBLIC "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN"
+ "http://www.freedesktop.org/standards/PolicyKit/1/policyconfig.dtd">
+<!-- Startup Disk (docs/startup-disk.md): the system this computer starts up from by default,
+     through this one helper only, and only for an entry the boot loader lists. -->
+<policyconfig>
+  <vendor>Platinum Dreams</vendor>
+  <vendor_url>https://github.com/psn-tch/platinum-reality</vendor_url>
+  <action id="org.platinumreality.startupdisk.set-default">
+    <description>Choose the startup disk</description>
+    <message>Startup Disk needs an administrator's password to change the system this computer starts up from.</message>
+    <defaults>
+      <allow_any>no</allow_any>
+      <allow_inactive>no</allow_inactive>
+      <allow_active>auth_admin_keep</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/lib/platinum-reality/platinum-startup-disk</annotate>
+    <annotate key="org.freedesktop.policykit.exec.argv1">set-default</annotate>
+  </action>
+</policyconfig>
