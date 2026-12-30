@@ -367,7 +367,10 @@ class LockSessionTests(unittest.TestCase):
     def typed_dots(self, output, width, height):
         """How many dark pixels the password field's text row has (its bullets) on this screen."""
         left, top = width // 2 - 220, height // 2 - 118
-        return sum(sum(self.pixel(output, left + x, top + 101)) < 200 for x in range(120, 200, 2))
+        # The darkest of a few rows: the bullets' height depends on the interface font (Charcoal when
+        # imported, else DejaVu Sans).
+        return max(sum(sum(self.pixel(output, left + x, top + y)) < 200 for x in range(120, 240, 2))
+                   for y in range(89, 109, 2))
 
     def test_dock_wake_shows_the_dialog_on_the_monitor_without_the_keyboard(self):
         # A laptop on a USB-C dock (Lily Hewitt, 2026-11-11): at sleep the dock's monitor goes;

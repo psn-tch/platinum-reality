@@ -1,6 +1,7 @@
 // platinum-lock: the Platinum Dreams screen lock, with the same contract as the swaylock it
 // replaces in the session supervisor: "\n" on --ready-fd once every output is locked, and exit
 // status 0 only after a successful unlock. Any other exit leaves the compositor locked.
+#include "appearance/interface_font.hpp"
 #include "authenticator.hpp"
 #include "fingerprint.hpp"
 #include "lock_controller.hpp"
@@ -119,6 +120,9 @@ int main(int argc, char **argv)
         view->setColor(QColor("#666699"));
         view->setResizeMode(QQuickView::SizeRootObjectToView);
         view->rootContext()->setContextProperty("lock", &controller);
+        // Charcoal when it was imported, else DejaVu Sans, as the desktop: fontconfig 2.19 answers an
+        // unknown "Charcoal" with a monospace face (the 1.2 candidate's Log In, 2026-12-30).
+        view->rootContext()->setContextProperty("interfaceFont", classicInterfaceFontFamily());
         view->setSource(QUrl("qrc:/lock/src/lock/LockScreen.qml"));
         if (view->status() != QQuickView::Ready || !lock.cover(view.get()))
         {

@@ -312,7 +312,7 @@ target_link_libraries(platinum-lock-ui PUBLIC Qt6::Quick Qt6::DBus ${PAM_LIBRARY
 target_compile_options(platinum-lock-ui PRIVATE -Wall -Wextra -Wpedantic)
 add_executable(platinum-lock src/lock/main.cpp src/lock/session_lock.cpp src/lock/session_lock.hpp
                ${PLATINUM_PROTOCOLS}/ext-session-lock-client.h ${PLATINUM_PROTOCOLS}/ext-session-lock-protocol.c)
-target_include_directories(platinum-lock PRIVATE ${PLATINUM_PROTOCOLS})
+target_include_directories(platinum-lock PRIVATE ${PLATINUM_PROTOCOLS} ${CMAKE_CURRENT_SOURCE_DIR}/src)
 target_link_libraries(platinum-lock PRIVATE platinum-lock-ui Qt6::WaylandClient Qt6::WaylandClientPrivate
                       PkgConfig::WAYLAND_CLIENT)
 target_compile_options(platinum-lock PRIVATE -Wall -Wextra)

@@ -59,7 +59,7 @@ Rectangle {
                     id: title
                     anchors.centerIn: parent
                     text: qsTr("Log In"); textFormat: Text.PlainText
-                    font.family: "Charcoal"; font.pixelSize: 12; color: "#111"
+                    font.family: interfaceFont; font.pixelSize: 12; color: "#111"
                 }
             }
         }
@@ -97,11 +97,11 @@ Rectangle {
                 objectName: "login-name"
                 width: parent.width; elide: Text.ElideRight
                 text: qsTr("Welcome, %1").arg(lock.fullName); textFormat: Text.PlainText
-                font.family: "Charcoal"; font.pixelSize: 13; font.bold: true; color: "#111"
+                font.family: interfaceFont; font.pixelSize: 13; font.bold: true; color: "#111"
             }
             Text {
                 text: qsTr("Enter your password:"); textFormat: Text.PlainText
-                font.family: "Charcoal"; font.pixelSize: 12; color: "#111"
+                font.family: interfaceFont; font.pixelSize: 12; color: "#111"
             }
             Rectangle {
                 width: parent.width; height: 24
@@ -114,7 +114,7 @@ Rectangle {
                     anchors.fill: parent; anchors.leftMargin: 6; anchors.rightMargin: 6
                     verticalAlignment: TextInput.AlignVCenter
                     echoMode: TextInput.Password; passwordCharacter: "•"
-                    font.family: "Charcoal"; font.pixelSize: 13; color: "#111"
+                    font.family: interfaceFont; font.pixelSize: 13; color: "#111"
                     selectionColor: "#333366"; selectedTextColor: "white"
                     readOnly: !lock.ready || lock.busy
                     focus: true
@@ -132,7 +132,7 @@ Rectangle {
                 width: parent.width; height: 32
                 wrapMode: Text.WordWrap; maximumLineCount: 2; elide: Text.ElideRight
                 text: lock.message; textFormat: Text.PlainText
-                font.family: "Charcoal"; font.pixelSize: 11
+                font.family: interfaceFont; font.pixelSize: 11
                 color: lock.messageIsError ? "#990000" : "#333"
             }
         }
@@ -144,7 +144,7 @@ Rectangle {
             x: 114; y: 192; spacing: 8; z: 2
             Text {
                 text: qsTr("Session:"); textFormat: Text.PlainText
-                font.family: "Charcoal"; font.pixelSize: 12; color: "#111"
+                font.family: interfaceFont; font.pixelSize: 12; color: "#111"
                 anchors.verticalCenter: parent.verticalCenter
             }
             Rectangle {
@@ -156,7 +156,7 @@ Rectangle {
                 Text {
                     x: 8; anchors.verticalCenter: parent.verticalCenter
                     text: sessionBox.names[lock.session]; textFormat: Text.PlainText
-                    font.family: "Charcoal"; font.pixelSize: 12; color: "#111"
+                    font.family: interfaceFont; font.pixelSize: 12; color: "#111"
                 }
                 Text {
                     anchors.right: parent.right; anchors.rightMargin: 6; anchors.verticalCenter: parent.verticalCenter
@@ -183,7 +183,7 @@ Rectangle {
                                     x: 8; anchors.verticalCenter: parent.verticalCenter
                                     text: (lock.session === modelData ? "\u2713 " : "   ") + sessionBox.names[modelData]
                                     textFormat: Text.PlainText
-                                    font.family: "Charcoal"; font.pixelSize: 12
+                                    font.family: interfaceFont; font.pixelSize: 12
                                     color: choice.containsMouse ? "white" : "#111"
                                 }
                                 MouseArea {
@@ -216,7 +216,7 @@ Rectangle {
             }
             Text {
                 text: qsTr("Or touch the fingerprint reader."); textFormat: Text.PlainText
-                font.family: "Charcoal"; font.pixelSize: 11; color: "#333"
+                font.family: interfaceFont; font.pixelSize: 11; color: "#333"
                 anchors.verticalCenter: parent.verticalCenter
             }
         }
@@ -239,7 +239,7 @@ Rectangle {
             Text {
                 anchors.centerIn: parent
                 text: qsTr("Log In"); textFormat: Text.PlainText
-                font.family: "Charcoal"; font.pixelSize: 12; color: loginButton.usable ? "#111" : "#888"
+                font.family: interfaceFont; font.pixelSize: 12; color: loginButton.usable ? "#111" : "#888"
             }
             MouseArea {id: buttonArea; anchors.fill: parent; onClicked: login()}
         }
