@@ -33,12 +33,14 @@ depends=($(_qt_series qt6-base) $(_qt_series qt6-declarative) $(_qt_series qt6-w
          # udisks2 mounts flash drives as they are plugged in, and ejects them;
          # pkexec asks for the administrator password through Platinum's own polkit agent (polkit-qt6),
          # with KDE's agent as the fallback.
-         'sway' 'swayidle' 'swaylock' 'xorg-xwayland' 'polkit' 'polkit-qt6' 'polkit-kde-agent' 'udisks2')
+         'sway' 'swayidle' 'swaylock' 'xorg-xwayland' 'polkit' 'polkit-qt6' 'polkit-kde-agent' 'udisks2'
+         # Game Mode's launcher reads controllers through SDL3 and talks to Gamescope over X11.
+         'sdl3' 'libxcb')
 makedepends=('cmake' 'ninja' 'pkgconf' 'gcc' 'vulkan-headers' 'vulkan-icd-loader' 'wayland-protocols' 'qt6-multimedia'
              # The X11 bridge (patched xwayland-satellite) is built from its pinned source.
              'cargo' 'clang' 'patch'
-             # A test-only game-like client for pointer capture.
-             'sdl3')
+             # A test-only game-like client for pointer capture uses SDL3 too (a dependency above).
+             )
 # check(): GTK's settings schemas and CSS, GIO's MIME lookup from Python, and the startup-screen drawing.
 # Explicit-default regressions also run with the real KDE platform helper used
 # by launched apps. Missing plugin/fallback is a failure, not a passing test.

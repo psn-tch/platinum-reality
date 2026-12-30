@@ -1924,14 +1924,20 @@ def run(options):
                 return game_mode
 
             def start_game():
-                """Run the requested game; returns its process, or None (the desktop comes back)."""
+                """Run Game Mode; returns Gamescope's process, or None (the desktop comes back).
+
+                With the launcher beside this file (platinum-game-mode), Gamescope runs it for the whole
+                of Game Mode and it starts the games; without it, Gamescope runs the one game asked for."""
                 nonlocal game
                 game_mode = load_game_mode()
                 started = {"started": time.time(), "profile": ""}
+                launcher = os.environ.get("PLATINUM_GAME_MODE_LAUNCHER") or str(Path(__file__).with_name("platinum-game-mode"))
+                use_launcher = os.access(launcher, os.X_OK)
+                control = runtime / "game-mode.sock"
+                profile = None
                 try:
                     request = game_mode.take_request(display_profile)
-                    profile = game_mode.read_profile(display_profile, request["profile"])
-                    started["profile"] = profile["name"]
+                    key = request.get("profile") or ""
                     gamescope = shutil.which("gamescope")
                     if not gamescope:
                         raise game_mode.GameModeError("Gamescope is not installed (App Store: gamescope).")
@@ -1940,9 +1946,20 @@ def run(options):
                     game_environment["XDG_RUNTIME_DIR"] = str(runtime_parent)
                     if (runtime_parent / "bus").is_socket():
                         game_environment.setdefault("DBUS_SESSION_BUS_ADDRESS", "unix:path=" + str(runtime_parent / "bus"))
-                    command, extra = game_mode.build(profile, game_environment, game_mode.gamescope_options(gamescope),
-                                                     gamescope)
-                    game_environment.update(extra)
+                    options = game_mode.gamescope_options(gamescope)
+                    if use_launcher:
+                        # The launcher says itself why a game can't start, and stays on its library.
+                        started["profile"] = "Game Mode"
+                        command = game_mode.launcher_command(gamescope, options, launcher, display_profile,
+                                                             Path(__file__).with_name("game_library.py"),
+                                                             start=f"profile:{key}" if key else None, control=control)
+                    else:
+                        if not key:
+                            raise game_mode.GameModeError("No game was chosen.")
+                        profile = game_mode.read_profile(display_profile, key)
+                        started["profile"] = profile["name"]
+                        command, extra = game_mode.build(profile, game_environment, options, gamescope)
+                        game_environment.update(extra)
                 except (game_mode.GameModeError, OSError) as error:
                     note(f"game: not started: {error}")
                     game_mode.write_last(display_profile, {**started, "error": str(error)})
@@ -1951,14 +1968,17 @@ def run(options):
                 now = game_mode.memory_available()
                 main = state.get("primary_output")
                 restore = {"power": None, "adaptive": None, "module": game_mode}
-                if profile["performance"]:
+                if use_launcher:
+                    # The launcher chooses the power profile for each game; this one comes back at the end.
+                    restore["power"] = game_mode.power_profile()
+                elif profile["performance"]:
                     previous = game_mode.power_profile()
                     if previous and previous != "performance" and game_mode.power_profile("performance"):
                         restore["power"] = previous
                         note(f"game: power profile performance (was {previous})")
                 if main and re.fullmatch(r"[A-Za-z0-9_.-]{1,64}", main):
                     sway_command(f"focus output {main}")
-                    if profile["vrr"]:
+                    if profile and profile["vrr"]:
                         current = next((o for o in ipc(backend_ipc, 3) if o.get("name") == main), {})
                         if current.get("adaptive_sync_status") == "disabled" and sway_command(
                                 f"output {main} adaptive_sync on"):
@@ -1981,13 +2001,26 @@ def run(options):
                     game_mode.write_last(display_profile, {**started, "error": "Gamescope could not start."})
                     finish_restore(restore)
                     return None
-                game = {"process": process, "unit": unit, "restore": restore, "result": started}
+                game = {"process": process, "unit": unit, "restore": restore, "result": started,
+                        "control": control if use_launcher else None}
                 freed = (now - before) // 1024 if isinstance(before, int) and now else None
                 started.update(memoryFreedMiB=freed, memoryAvailableMiB=now // 1024 if now else None)
-                state.update(game_mode=True, game_pid=process.pid, game_profile=profile["name"])
-                note(f"game: started {profile['name']!r} pid {process.pid}"
+                state.update(game_mode=True, game_pid=process.pid, game_profile=started["profile"])
+                note(f"game: started {started['profile']!r} pid {process.pid}"
                      + (f"; {freed} MiB more memory than before the desktop closed" if freed is not None else ""))
                 return process
+
+            def game_menu(path):
+                """Ask the Game Mode launcher to open (or close) its quick menu."""
+                try:
+                    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as peer:
+                        peer.settimeout(1)
+                        peer.connect(str(path))
+                        peer.sendall(b"menu\n")
+                        return peer.recv(16).startswith(b"ok")
+                except OSError as error:
+                    note(f"game: the launcher didn't answer: {error}")
+                    return False
 
             def finish_restore(restore):
                 if restore.get("power") and not restore["module"].power_profile(restore["power"]):
@@ -2193,7 +2226,10 @@ def run(options):
                                     "new", "close", "focus", "move", "fullscreen_mode"):
                                 next_span_check = 0
                             elif event.get("binding", {}).get("command") == "nop platinum-exit-game":
-                                stop_game("Command-Option-Escape")
+                                # In the launcher it opens the quick menu (Quit Game, Return to Desktop);
+                                # a launcher that doesn't answer is ended, as a game that won't quit.
+                                if not (game and game.get("control") and game_menu(game["control"])):
+                                    stop_game("Command-Option-Escape")
                             elif event.get("binding", {}).get("command") == "nop platinum-lock":
                                 note("lock: Ctrl+Alt+L")
                                 # Also a recovery key for an unresponsive lock UI; a second

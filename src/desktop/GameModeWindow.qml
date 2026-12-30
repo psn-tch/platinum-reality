@@ -2,13 +2,13 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 
-// Game Mode (docs/game-mode.md): a game alone on the main display. The applications close as for
-// Restart Desktop, Gamescope runs the game with nothing else drawn, and the desktop comes back,
-// with the applications, when the game ends. Command-Option-Escape ends a game that won't quit.
+// Add a Game to Game Mode (docs/game-mode.md): Game Mode finds Steam, Heroic, Lutris and emulator
+// games by itself; any other game is added here. Play opens Game Mode and starts it: the
+// applications close as for Restart Desktop, and come back when Game Mode ends.
 ShellDialog {
     id: game
     objectName: "game-mode-window"
-    title: "Game Mode"
+    title: "Add a Game to Game Mode"
     width: Math.min(520, placementRect.width)
     property var profiles: ({})
     property var choices: []
@@ -165,8 +165,9 @@ ShellDialog {
             Label {
                 Layout.fillWidth: true
                 wrapMode: Text.WordWrap
-                text: "Your applications close first, and any can ask you to save. They open again when the game ends. "
-                      + "To end a game that won't quit, press Command-Option-Escape."
+                text: "Steam, Heroic, Lutris and emulator games are in Game Mode already. Your applications close "
+                      + "first, and any can ask you to save; they open again when you return to the desktop. In Game "
+                      + "Mode, the Guide button or Command-Option-Escape opens the quick menu."
             }
             Label { id: status; objectName: "game-status"; visible: text.length > 0; textFormat: Text.PlainText }
         }

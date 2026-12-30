@@ -3714,13 +3714,15 @@ bool NativeManager::deleteGameProfile(const QString &id)
 }
 void NativeManager::launchGameMode(const QString &id, const QStringList &shellWindows)
 {
-    if (m_quitting || shellModal() || !gameModeAvailable() || !gameProfiles().contains(id))
+    // No ID: Game Mode opens on its library. An ID: it starts that hand-added game first.
+    if (m_quitting || shellModal() || !gameModeAvailable() || (!id.isEmpty() && !gameProfiles().contains(id)))
         return;
+    QJsonObject note{{"memAvailable", memoryField("MemAvailable")}, {"written", QDateTime::currentSecsSinceEpoch()}};
+    if (!id.isEmpty())
+        note["profile"] = id;
     QSaveFile request(m_profile + "/game-mode-request.json");
     if (!noteOpenApplications(shellWindows) || !request.open(QIODevice::WriteOnly) ||
-        request.write(QJsonDocument(QJsonObject{{"profile", id}, {"memAvailable", memoryField("MemAvailable")},
-                                                {"written", QDateTime::currentSecsSinceEpoch()}})
-                          .toJson()) < 0 ||
+        request.write(QJsonDocument(note).toJson()) < 0 ||
         !request.commit())
     {
         QFile::remove(m_profile + "/reopen-after-restart.json");

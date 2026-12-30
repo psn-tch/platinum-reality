@@ -425,7 +425,9 @@ Rectangle {
         else if(action==="handheld")handheldPanel.edit()
         else if(action==="sleep")manager.sleepComputer()
         else if(action==="lock-screen")manager.lockScreen()
-        else if(action==="game-mode")gameModeWindow.open()
+        else if(action==="game-mode")Qt.callLater(function(){
+            manager.launchGameMode("",desktop.openShellApplications().map(function(w){return String(w.id).slice(6)}))})
+        else if(action==="game-mode-add")gameModeWindow.open()
         else if(action==="restart")manager.restartComputer()
         else if(action==="shut-down")manager.shutDownComputer()
         else if(action==="about")aboutComputer.open()
@@ -806,8 +808,10 @@ Rectangle {
             {separator:true,action:"separator"},
             {text:"Eject",key:"⌘E",action:"eject",enabled:desktopFiles.selectedDrive!=="" && manager.removableMedia.canEject(desktopFiles.selectedDrive)},
             {separator:true,action:"separator"}].concat(manager.gameModeAvailable ? [
-            // Not in 9.2.2 (Lily Hewitt, 2026-12-26): a game alone on the screen (GameModeWindow.qml).
-            {text:"Game Mode…",action:"game-mode",name:"game-mode"},
+            // Not in 9.2.2 (Lily Hewitt, 2026-12-26 and 12-30): every game in a Platinum library on its own
+            // screen (docs/game-mode.md); a game Game Mode can't find by itself is added in GameModeWindow.qml.
+            {text:"Game Mode",action:"game-mode",name:"game-mode"},
+            {text:"Add a Game to Game Mode…",action:"game-mode-add",name:"game-mode-add"},
             {separator:true,action:"separator"}] : []).concat(manager.powerAvailable ? [
             // Not in 9.2.2 (Lily Hewitt, 2026-11-11): lock before walking away; Control-Option-L too.
             {text:"Lock Screen",key:"⌃⌥L",action:"lock-screen",name:"lock-screen"},

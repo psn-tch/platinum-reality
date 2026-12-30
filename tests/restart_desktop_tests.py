@@ -8,6 +8,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import socket
 import signal
 import subprocess
 import sys
@@ -52,6 +53,26 @@ if sys.argv[1:] == ['--help']:
 with open({record!r}, 'w') as record:
     json.dump({{'argv': sys.argv[1:], 'environment': dict(os.environ)}}, record)
 sys.exit(subprocess.run(sys.argv[sys.argv.index('--') + 1:]).returncode)
+"""
+# The Game Mode launcher's stand-in: records how it was started, answers on its control socket as
+# platinum-game-mode does, chooses a power profile as it does for a game, and leaves on "return".
+GAME_LAUNCHER = """#!/usr/bin/env python3
+import json, os, socket, subprocess, sys
+arguments = sys.argv[1:]
+with open({record!r}, 'w') as record:
+    json.dump({{'argv': arguments, 'environment': dict(os.environ)}}, record)
+subprocess.run(['powerprofilesctl', 'set', 'performance'])
+server = socket.socket(socket.AF_UNIX)
+server.bind(arguments[arguments.index('--control-socket') + 1])
+server.listen()
+while True:
+    peer, _ = server.accept()
+    line = peer.recv(64)
+    peer.sendall(b'ok\\n')
+    with open({commands!r}, 'a') as commands:
+        commands.write(line.decode())
+    if line == b'return\\n':
+        sys.exit(0)
 """
 POWER = """#!/bin/sh
 case "$1" in get) cat {state!r} ;; set) printf %s "$2" > {state!r} ;; *) exit 2 ;; esac
@@ -174,6 +195,13 @@ class RestartDesktopTests(unittest.TestCase):
             path.chmod(0o755)
         return dict(self.environment, PATH=str(tools) + ':' + self.environment['PATH'])
 
+    def launcher_tools(self, stage):
+        environment = self.game_mode_tools(stage)
+        launcher = stage / 'platinum-game-mode'
+        launcher.write_text(GAME_LAUNCHER.format(record=str(stage / 'launcher.json'), commands=str(stage / 'launcher-commands')))
+        launcher.chmod(0o755)
+        return dict(environment, PLATINUM_GAME_MODE_LAUNCHER=str(launcher))
+
     def choose_game(self, stage, profile):
         folder = stage / 'profile'
         folder.mkdir(exist_ok=True)
@@ -222,6 +250,43 @@ class RestartDesktopTests(unittest.TestCase):
         reopen = self.read(stage / 'profile/reopen-after-restart.json')
         self.assertLess(abs(reopen['written'] - time.time()), 60)
         self.assertEqual(reopen['shell'], ['calculator'])
+        self.assertIsNone(child.poll())
+
+    def test_game_mode_runs_the_launcher_in_steam_mode_gamescope_then_a_new_desktop(self):
+        child, stage, state = self.supervise('launcher', self.launcher_tools)
+        self.assertTrue(wait(lambda: self.read(state).get('ready'), 30))
+        folder = stage / 'profile'
+        folder.mkdir(exist_ok=True)
+        # Special > Game Mode: no game named, so the launcher opens on its library.
+        (folder / 'game-mode-request.json').write_text(json.dumps({'memAvailable': 1024}))
+        (folder / 'reopen-after-restart.json').write_text(json.dumps({'shell': ['calculator'], 'written': 0}))
+        (stage / 'exit-code').write_text('76')
+        playing = wait(lambda: (s := self.read(state)).get('game_mode') and s, 30)
+        self.assertTrue(playing, (stage / 'evidence/supervisor.txt').read_text())
+        run = wait(lambda: self.read(stage / 'gamescope.json'), 10)
+        self.assertEqual(run['argv'][:3], ['--fullscreen', '--steam', '--expose-wayland'])
+        launched = wait(lambda: self.read(stage / 'launcher.json'), 10)
+        arguments = launched['argv']
+        self.assertEqual(arguments[arguments.index('--profile') + 1], str(folder))
+        self.assertTrue(arguments[arguments.index('--library') + 1].endswith('scripts/game_library.py'))
+        self.assertIn('--close-steam', arguments)
+        self.assertNotIn('--start', arguments)
+        socket_path = arguments[arguments.index('--control-socket') + 1]
+        self.assertNotIn('PLATINUM_SESSION_CONTROL', launched['environment'])
+        self.assertEqual(launched['environment']['XDG_RUNTIME_DIR'], str(self.runtime))
+        self.assertEqual(wait(lambda: (stage / 'power').read_text() == 'performance', 10), True)
+        # Return to Desktop: the launcher leaves, Gamescope ends, the power profile comes back.
+        self.assertTrue(wait(lambda: os.path.exists(socket_path), 10))
+        with socket.socket(socket.AF_UNIX) as peer:
+            peer.connect(socket_path)
+            peer.sendall(b'return\n')
+            self.assertEqual(peer.recv(8), b'ok\n')
+        back = wait(lambda: (s := self.read(state)).get('ready') and not s.get('game_mode')
+                    and len((stage / 'starts').read_text().splitlines()) == 2 and s, 30)
+        self.assertTrue(back, (stage / 'evidence/supervisor.txt').read_text())
+        self.assertEqual((stage / 'power').read_text(), 'balanced')
+        self.assertEqual(self.read(stage / 'profile/game-mode-last.json')['profile'], 'Game Mode')
+        self.assertLess(abs(self.read(stage / 'profile/reopen-after-restart.json')['written'] - time.time()), 60)
         self.assertIsNone(child.poll())
 
     def test_a_game_that_cannot_start_brings_the_desktop_back(self):

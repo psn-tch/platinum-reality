@@ -6587,6 +6587,25 @@ class DesktopTests : public QObject
         last.close();
         QCOMPARE(manager.lastGame().value("minutes").toDouble(), 42.5);
     }
+    // Special ▸ Game Mode opens the launcher's library: the request names no game.
+    void gameModeOpensItsLibraryWithoutAGame()
+    {
+        QTemporaryDir fixture;
+        QQuickView view;
+        const auto profile = fixture.path() + "/profile";
+        NativeManager manager(nullptr, &view, fixture.path(), profile, {});
+        QSignalSpy ended(&manager, &NativeManager::sessionEnded);
+        qputenv("PLATINUM_GAME_MODE", "76");
+        const auto unset = qScopeGuard([] { qunsetenv("PLATINUM_GAME_MODE"); });
+        manager.launchGameMode(QString(), {"calculator"});
+        QCOMPARE(ended.count(), 1);
+        QCOMPARE(ended.at(0).at(0).toInt(), NativeManager::GameModeExit);
+        QFile request(profile + "/game-mode-request.json");
+        QVERIFY(request.open(QIODevice::ReadOnly));
+        const auto saved = QJsonDocument::fromJson(request.readAll()).object();
+        QVERIFY(!saved.contains("profile"));
+        QVERIFY(saved.value("memAvailable").toInteger() > 0);
+    }
     void gameModeWindowPlaysASavedGameFromTheSpecialMenu()
     {
         QTemporaryDir root;
@@ -6606,16 +6625,17 @@ class DesktopTests : public QObject
         const auto clearView = qScopeGuard([&] { view.setSource({}); });
         view.show(); QVERIFY(QTest::qWaitForWindowExposed(&view));
         auto *desktop = view.rootObject();
-        bool listed = false;
-        for (int index = 0; index < 12 && !listed; ++index)
+        QStringList listed;
+        for (int index = 0; index < 12; ++index)
         {
             QVariant entries;
             QMetaObject::invokeMethod(desktop, "shellMenuEntries", Q_RETURN_ARG(QVariant, entries), Q_ARG(QVariant, index));
             for (const auto &entry : entries.toList())
-                listed = listed || entry.toMap().value("text").toString() == "Game Mode…";
+                listed << entry.toMap().value("text").toString();
         }
-        QVERIFY(listed);
-        QVERIFY(QMetaObject::invokeMethod(desktop, "dispatchShellCommand", Q_ARG(QVariant, QVariant("game-mode")), Q_ARG(QVariant, QVariant(0))));
+        QVERIFY(listed.contains("Game Mode"));
+        QVERIFY(listed.contains("Add a Game to Game Mode…"));
+        QVERIFY(QMetaObject::invokeMethod(desktop, "dispatchShellCommand", Q_ARG(QVariant, QVariant("game-mode-add")), Q_ARG(QVariant, QVariant(0))));
         auto *window = desktop->findChild<QObject *>("game-mode-window");
         QVERIFY(window);
         QTRY_VERIFY(window->property("opened").toBool());
