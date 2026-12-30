@@ -198,7 +198,8 @@ def drive(guest,password,receipt,remote,key,type_text):
         gui.click(guest,points[0]['x'],points[0]['y'])
     button(guest,'gui-03-destination-selected','Select')
     gui.wait(guest,'gui-04-information','Important Information');button(guest,'gui-04-information','Continue')
-    gui.wait(guest,'gui-05-license','Software License Agreement');button(guest,'gui-05-license','Continue');agree(guest)
+    # The whole-screen read garbled this heading on its lavender band (1.2 candidate, 2026-12-30): read its line.
+    gui.wait(guest,'gui-05-license','Software License Agreement',region=(190,126,260,24),psm='7');button(guest,'gui-05-license','Continue');agree(guest)
     words,p=account_label(guest,'gui-07-account','Your name')
     if not gui.matches(words,'Password') or not gui.matches(words,'Verify'):
         raise RuntimeError('Actual account form unrecognized; no credential typed')
