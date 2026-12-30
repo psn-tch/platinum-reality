@@ -86,11 +86,18 @@ def agree(guest):
         rows=gui.matches(words,'Disagree')
         if not rows:raise
         no=max(rows,key=lambda w:w['y'])
-        _,found=gui.wait(guest,'gui-06-agree-button','Agree',timeout=10,
-                         region=(round(no['x'])+60,round(no['y'])-8,60,16),psm='7')
-        if len(found)!=1 or abs(found[0]['y']-no['y'])>3 or found[0]['x']<=no['x']:
-            raise RuntimeError('Actual update37 Agree button not found right of Disagree; no consent click sent')
-        yes=found[0]
+        try:
+            _,found=gui.wait(guest,'gui-06-agree-button','Agree',timeout=10,
+                             region=(round(no['x'])+60,round(no['y'])-8,60,16),psm='7')
+            if len(found)!=1 or abs(found[0]['y']-no['y'])>3 or found[0]['x']<=no['x']:
+                raise RuntimeError('Actual update37 Agree button not found right of Disagree; no consent click sent')
+            yes=found[0]
+        except (TimeoutError,RuntimeError):
+            # The lowest "Disagree" read can be the question's own "click Disagree" (update 57 image,
+            # 2026-12-30, both buttons unread): the buttons are the row below it. Read that row alone
+            # and require an aligned Disagree/Agree pair in it.
+            below=gui.capture(guest,'gui-06-button-row',region=(round(no['x'])-80,round(no['y'])+12,360,44),psm='11')
+            no,yes=pair(below,'Disagree','Agree')
     if yes['y']<190:raise RuntimeError('Unreviewed license button placement; no Agree click sent')
     gui.click(guest,yes['x'],yes['y'])
 
