@@ -1052,9 +1052,18 @@ class NativeTests : public QObject
             const auto geometry=dialogSurface->windowGeometry();
             const auto save=dialog->mapToScene(dialog->mapFromSurface(
                 QPointF(geometry.right()-42,geometry.top()+22))).toPoint();
+            // As a person clicks: the pointer arrives, then a press and a release apart. GTK 3's
+            // chooser dropped a press that came in the same instant as the pointer (Chromium 159,
+            // 2026-12-30: 4 runs in 5 failed); the compositor had delivered both.
             QTest::mouseMove(&scene.view,save);
-            QTest::mouseClick(&scene.view,Qt::LeftButton,{},save);
-            QVERIFY2(reached("Picker saved"),qPrintable("File System Access save failed: "+title()));
+            QTest::qWait(150);
+            QTest::mousePress(&scene.view,Qt::LeftButton,{},save);
+            QTest::qWait(80);
+            QTest::mouseRelease(&scene.view,Qt::LeftButton,{},save);
+            if(!reached("Picker saved")) {
+                capture(scene.view,"native-chromium-picker-after-save.png");
+                QFAIL(qPrintable("File System Access save failed: "+title()));
+            }
             QTRY_COMPARE(chooser(),qulonglong(0));
             // The chooser's starting folder is Chromium's choice; accept either.
             QVERIFY2(bytes(home+"/pdtyped.bin")==payload || bytes(downloads+"/pdtyped.bin")==payload,
