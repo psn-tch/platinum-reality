@@ -424,8 +424,10 @@ def update_all(report, pacman='/usr/bin/pacman'):
 
 
 def install_file(path, report, pacman='/usr/bin/pacman'):
+    # Only a full path: pkexec starts the helper in root's home, and a name starting with - is an option to pacman.
     path = Path(path)
-    if path.is_symlink() or not path.is_file() or not re.search(r'\.pkg\.tar\.(zst|xz)$', path.name):
+    if not path.is_absolute() or path.is_symlink() or not path.is_file() or \
+            not re.search(r'\.pkg\.tar\.(zst|xz)$', path.name):
         raise PackageError('That is not a package file.')
     run_pacman(['-U', str(path)], report, pacman)
 

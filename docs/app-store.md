@@ -99,10 +99,12 @@ The window (`src/appstore/`) never runs pacman itself. It runs one helper:
   - **`install`, `remove`** pass to the administrator helper. **`update-all`** runs the administrator's
     repository update first, then runs the selected AUR helper with `-Sua` as the user.
 - **`/usr/lib/platinum-reality/platinum-packages-admin`** runs through pkexec, with one polkit action per
-  command. `install`, `remove` and `update-all` use packages from Arch's signed repositories and remember the
-  password for a few minutes (`auth_admin_keep`). `install-file` asks every time (`auth_admin`): a package file
-  can contain anything, and a remembered password would let any program install one as root. Installing an AUR
-  helper therefore asks twice, once for its build tools and once for the helper. It runs only:
+  command. `install` and `update-all` use packages from Arch's signed repositories and remember the password
+  for a few minutes (`auth_admin_keep`). `remove` asks every time (`auth_admin`): a remembered password would
+  let any program remove software without asking. `install-file` asks every time too: a package file can
+  contain anything, and a remembered password would let any program install one as root. It takes only a full
+  path (pkexec starts it in root's home, and a name starting with `-` could read as an option). Installing an
+  AUR helper therefore asks twice, once for its build tools and once for the helper. It runs only:
   - `pacman -S --needed <names>`
   - `pacman -Rs <names>`
   - `pacman -Syu`

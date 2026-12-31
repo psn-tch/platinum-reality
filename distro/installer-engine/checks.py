@@ -583,6 +583,16 @@ class ContractChecks(unittest.TestCase):
             self.assertEqual((root/'etc/locale.gen').read_text(), 'en_US.UTF-8 UTF-8\n')
             self.assertEqual((root/'etc/sddm.conf.d/10-platinum-reality.conf').read_text(),
                              '[Theme]\nCurrent=platinum-reality\n')
+            # A firewall from the first start: incoming connections are refused, only in its own table.
+            firewall = (root/'etc/nftables.conf').read_text()
+            self.assertEqual(firewall, engine.FIREWALL_TEXT)
+            self.assertIn('policy drop', firewall)
+            self.assertNotIn('flush ruleset', firewall)
+            self.assertNotIn('hook forward', firewall)
+            self.assertNotIn('dport ssh', firewall)
+            enabled = [c.args[0] for c in command.call_args_list if c.args[0][:4] == ['systemctl', '--root', root, 'enable']]
+            self.assertIn('nftables.service', enabled[0])
+            self.assertIn('nftables', engine.TARGET_PACKAGES)
             for path in root.rglob('*'):
                 if path.is_file() and not path.is_symlink():
                     self.assertNotIn(credentials['password'].encode(), path.read_bytes())

@@ -34,6 +34,32 @@ PLYMOUTH_QUIT_DROP_IN = 'systemd/system/plymouth-quit.service.d/10-platinum-spla
 # Installed systems keep the splash until Platinum's Log In takes over its console (tty1). Not the
 # live disk: its SDDM starts on tty2, and a retained splash keeps tty1 from ever switching away.
 PLYMOUTH_QUIT_TEXT = '[Service]\nExecStart=\nExecStart=-/usr/bin/plymouth quit --retain-splash\n'
+# The installed system's firewall: nothing on the network can start a connection to it. Replies to its own
+# connections pass, and so do the computer itself, ping, IPv6's network setup (DHCPv6), devices announcing
+# themselves (mDNS, for printers) and virtual machines on this computer (libvirt's virbr networks). Only its
+# own table: what virtual machine and container tools add stays theirs.
+FIREWALL_TEXT = '''#!/usr/bin/nft -f
+# Platinum Dreams' firewall: nothing on the network can start a connection to this computer.
+# To let something in (a file share, a game server), add a rule to the input chain, then:
+#   sudo systemctl restart nftables
+
+destroy table inet platinum-firewall
+table inet platinum-firewall {
+  chain input {
+    type filter hook input priority filter
+    policy drop
+
+    ct state invalid drop comment "broken connections"
+    ct state {established, related} accept comment "replies to this computer's own connections"
+    iif lo accept comment "this computer itself"
+    meta l4proto {icmp, ipv6-icmp} accept comment "ping and IPv6's network setup"
+    ip6 saddr fe80::/10 udp sport 547 udp dport 546 accept comment "DHCPv6 addresses"
+    udp dport 5353 accept comment "mDNS: printers and other devices announcing themselves"
+    iifname "virbr*" accept comment "virtual machines on this computer"
+    pkttype host limit rate 5/second reject with icmpx type admin-prohibited
+  }
+}
+'''
 BOOT_ASSET_FILES = {'scripts/boot-splash.py', 'packaging/plymouth/platinum-reality.plymouth',
                     'packaging/plymouth/platinum-reality.script.in'}
 MIN_DISK_BYTES = 16 * 1024**3
@@ -45,7 +71,7 @@ TARGET_PACKAGES = ['base', 'linux', 'linux-firmware', 'amd-ucode', 'intel-ucode'
     'platinum-reality', 'sudo', 'mkinitcpio', 'systemd-ukify', 'cryptsetup', 'plymouth', 'sddm', 'xorg-server',
     'pipewire-audio', 'pipewire-pulse', 'wireplumber', 'alsa-utils', 'ttf-dejavu', 'noto-fonts',
     'konsole', 'plasma-integration', 'iwd', 'bluez', 'bluez-utils', 'brightnessctl',
-    'xdg-user-dirs', 'noto-fonts-emoji', 'rtkit', 'udisks2', 'polkit', 'fprintd']
+    'xdg-user-dirs', 'noto-fonts-emoji', 'rtkit', 'udisks2', 'polkit', 'fprintd', 'nftables']
 TOOL_ENV = {'PATH': '/usr/bin:/bin', 'HOME': '/root', 'LANG': 'C.UTF-8', 'LC_ALL': 'C.UTF-8'}
 LOCALE_PATTERN = r'[A-Za-z][A-Za-z0-9_@.-]{0,63}'
 KEYMAP_PATTERN = r'[A-Za-z0-9][A-Za-z0-9_-]{0,63}'
@@ -885,9 +911,10 @@ def configure_target(root, config, credentials, root_uuid, esp_uuid, luks_uuid, 
     write_target(root, 'etc/systemd/network/20-platinum-reality-wired.network', '[Match]\nName=en* eth*\n\n[Network]\nDHCP=yes\n')
     (root/'etc/resolv.conf').unlink(missing_ok=True)
     (root/'etc/resolv.conf').symlink_to('../run/systemd/resolve/stub-resolv.conf')
+    write_target(root, 'etc/nftables.conf', FIREWALL_TEXT)
     # No live autologin, credentials, sudo policy or displays.json is copied.
     tool(['systemctl', '--root', root, 'enable', 'sddm.service', 'bluetooth.service', 'iwd.service',
-          'systemd-networkd.service', 'systemd-resolved.service'])
+          'systemd-networkd.service', 'systemd-resolved.service', 'nftables.service'])
     tool(['systemctl', '--root', root, '--global', 'enable', 'pipewire.socket', 'pipewire-pulse.socket', 'wireplumber.service'])
     tool(['systemctl', '--root', root, 'set-default', 'graphical.target'])
     chroot('systemd-tmpfiles', '--create', '/usr/lib/tmpfiles.d/sddm.conf')

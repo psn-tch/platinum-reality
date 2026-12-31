@@ -3,9 +3,11 @@
  "http://www.freedesktop.org/standards/PolicyKit/1/policyconfig.dtd">
 <!-- The App Store installs, removes and updates software through this one helper only
      (docs/app-store.md), one action per command (pkexec matches the first argument).
-     Packages from Arch's signed repositories: the password is remembered for a few minutes.
-     A package file (one the App Store built from the AUR, such as yay) can contain anything,
-     so it asks every time: a remembered password would let any program install one as root. -->
+     Installing and updating packages from Arch's signed repositories: the password is remembered
+     for a few minutes. Removing asks every time: a remembered password would let any program take
+     away software the computer needs without asking. A package file (one the App Store built from
+     the AUR, such as yay) can contain anything, so it asks every time too: a remembered password
+     would let any program install one as root. -->
 <policyconfig>
   <vendor>Platinum Dreams</vendor>
   <vendor_url>https://github.com/psn-tch/platinum-reality</vendor_url>
@@ -26,7 +28,7 @@
     <defaults>
       <allow_any>no</allow_any>
       <allow_inactive>no</allow_inactive>
-      <allow_active>auth_admin_keep</allow_active>
+      <allow_active>auth_admin</allow_active>
     </defaults>
     <annotate key="org.freedesktop.policykit.exec.path">/usr/lib/platinum-reality/platinum-packages-admin</annotate>
     <annotate key="org.freedesktop.policykit.exec.argv1">remove</annotate>

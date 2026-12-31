@@ -530,7 +530,7 @@ class SourceChecks(unittest.TestCase):
         names = set((HERE/'profile/packages.x86_64').read_text().split())
         # The ISO is kept small, as Arch's: a browser and the App Store catalog come from the App Store after installing.
         self.assertEqual(set(extras) - names, {'firefox', 'archlinux-appstream-data'})
-        self.assertTrue({'platinum-reality', 'plymouth', 'udisks2', 'iwd', 'systemd-ukify'}.issubset(names))
+        self.assertTrue({'platinum-reality', 'plymouth', 'udisks2', 'iwd', 'systemd-ukify', 'nftables'}.issubset(names))
         self.assertNotIn('networkmanager', {x.lower() for x in names})
         self.assertFalse((HERE/'profile/airootfs/etc/systemd/network/20-wlan.network').exists())
         self.assertEqual((HERE/'profile/airootfs/etc/systemd/system/systemd-time-wait-sync.service').readlink(), Path('/dev/null'))

@@ -319,10 +319,28 @@ class ChangeTests(unittest.TestCase):
         packages.install_file(package, self.reports.append, str(self.pacman))
         self.assertEqual(self.calls()[-1], f'-U {package} --noconfirm --noprogressbar --color never')
         (self.root / 'link.pkg.tar.zst').symlink_to(package)
-        for bad in (self.root / 'notes.txt', self.root / 'link.pkg.tar.zst', self.root / 'missing.pkg.tar.zst'):
-            with self.assertRaises(packages.PackageError):
-                packages.install_file(bad, self.reports.append, str(self.pacman))
+        # A relative name, even of a real package file (one starting with - would be a pacman option).
+        (self.root / '--dbonly.pkg.tar.zst').write_bytes(b'')
+        here = os.getcwd()
+        os.chdir(self.root)
+        try:
+            for bad in (self.root / 'notes.txt', self.root / 'link.pkg.tar.zst', self.root / 'missing.pkg.tar.zst',
+                        Path('--dbonly.pkg.tar.zst'), Path(package.name)):
+                with self.assertRaises(packages.PackageError):
+                    packages.install_file(bad, self.reports.append, str(self.pacman))
+        finally:
+            os.chdir(here)
         self.assertEqual(len(self.calls()), 2)
+
+    def test_removing_asks_for_the_password_every_time(self):
+        policy = (HERE.parent / 'packaging/org.platinumreality.packages.policy').read_text()
+        answers = {}
+        for action in policy.split('<action id="')[1:]:
+            answers[action.split('"', 1)[0]] = action.split('<allow_active>', 1)[1].split('<', 1)[0]
+        self.assertEqual(answers, {'org.platinumreality.packages.manage': 'auth_admin_keep',
+                                   'org.platinumreality.packages.remove': 'auth_admin',
+                                   'org.platinumreality.packages.update': 'auth_admin_keep',
+                                   'org.platinumreality.packages.install-file': 'auth_admin'})
 
     def test_installing_a_helper_builds_its_bin_package_and_hands_only_that_to_the_administrator(self):
         bin_folder = self.root / 'bin'
