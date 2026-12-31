@@ -345,6 +345,10 @@ Rectangle {
         else if(action==="new-folder")promptName("create")
         else if(action==="rename")promptName("rename")
         else if(action==="duplicate")desktopFiles.duplicateSelected()
+        else if(action==="make-alias")desktopFiles.makeAliasSelected()
+        else if(action==="show-original")showOriginal()
+        else if(action==="arrange")desktopFiles.arrange(applicationId)
+        else if(action==="activate-desktop")manager.activateDesktop()
         else if(action==="label")desktopFiles.labelSelected(applicationId)
         else if(action==="trash")desktopFiles.trashSelected()
         else if(action==="get-info")showInfo()
@@ -505,6 +509,11 @@ Rectangle {
             .concat(desktopFiles.labelChoices().map(function(l){
                 return {text:l.name,action:"label",id:l.index,name:"label-"+l.index,checked:current===l.index,swatch:l.color}}))
     }
+    function showOriginal() {
+        const target=desktopFiles.selectedAliasTarget
+        if(!target)return
+        if(!desktopFiles.selectPath(target))manager.launchFinder(target.slice(0,target.lastIndexOf("/")) || "/")
+    }
     function showInfo() {
         let details=desktopFiles.selectedDetails()
         if(!details.key)return
@@ -656,7 +665,64 @@ Rectangle {
     }
     Shortcut {sequences:["Meta+Alt+Space"];enabled:desktop.keyboardMenuShown && !manager.shellModal;onActivated:desktop.nextKeyboardLayout();onActivatedAmbiguously:activated()}
     // Shell menus in the 9.2.2 Finder layout (docs/historical-fidelity-review.md F07/F08).
-    function shellMenuEntries(index) {
+    // Each menu command's key comes from manager.menuShortcuts (9.2.2's or the user's, Keyboard ▸
+    // Menu Shortcuts…): an entry names its command, and the key it shows is that command's.
+    function shellMenuEntries(index) { return withMenuKeys(rawShellMenuEntries(index), manager.menuShortcuts.revision) }
+    function withMenuKeys(entries, revision) {
+        return entries.map(function(entry){
+            if(!entry || (!entry.command && !entry.children))return entry
+            let shown=Object.assign({},entry)
+            if(entry.command)shown.key=manager.menuShortcuts.label(entry.command)
+            if(entry.children)shown.children=withMenuKeys(entry.children,revision)
+            return shown
+        })
+    }
+    // The bar's root that holds a command now (-1: none, e.g. an application's own menus are up).
+    function commandRoot(command) {
+        const section=command.slice(0,command.indexOf("."))
+        const kinds=command==="file.close-window" ? ["desktop-file","app-file"] : section==="file" ? ["desktop-file"]
+            : section==="edit" ? ["desktop-edit"] : section==="view" ? ["desktop-view"] : section==="special" ? ["special"]
+            : section==="help" ? ["help"] : []
+        return barEntries.findIndex(function(m){return kinds.includes(m.kind)})
+    }
+    function findMenuCommand(entries, command) {
+        for(let entry of entries){
+            if(!entry || entry.separator)continue
+            if(entry.command===command)return entry
+            if(entry.children && entry.enabled!==false){let found=findMenuCommand(entry.children,command);if(found)return found}
+        }
+        return null
+    }
+    // Whether a command's key does anything now: its item is in a menu and can be chosen. The desktop's
+    // own File, Edit and View commands act on its icons, so typing keeps them: a sticky note keeps
+    // Command-N for a new note, a name field its Command-C.
+    function commandAvailable(command) {
+        const root=commandRoot(command)
+        if(root<0)return false
+        const typing=desktop.Window.activeFocusItem && desktop.Window.activeFocusItem.cursorPosition!==undefined
+        if(typing && ["desktop-file","desktop-edit","desktop-view"].includes(barEntries[root].kind))
+            return false
+        const entry=findMenuCommand(rawShellMenuEntries(root),command)
+        return Boolean(entry) && entry.enabled!==false && entry.action!=="none"
+    }
+    // A command's key runs its menu item when that item is in a menu now and can be chosen.
+    function runMenuCommand(command) {
+        const root=commandRoot(command)
+        if(root<0)return
+        const entry=findMenuCommand(rawShellMenuEntries(root),command)
+        if(entry && entry.enabled!==false && entry.action!=="none")dispatchShellCommand(entry.action,entry.id)
+    }
+    // Control as well as Command (a nested session's host keeps Super); a shifted symbol has several
+    // spellings (Command-? is also Command-Shift-/), see the screenshot keys below.
+    function shortcutSequences(sequence) {
+        if(!sequence)return []
+        let list=[sequence]
+        if(sequence.indexOf("Meta+")>=0 && sequence.indexOf("Ctrl+")<0)list.push(sequence.replace("Meta+","Ctrl+"))
+        if(sequence.endsWith("+?"))list=list.concat(list.map(function(s){return s.slice(0,-1)+"Shift+?"}),
+                                                    list.map(function(s){return s.slice(0,-1)+"Shift+/"}))
+        return list
+    }
+    function rawShellMenuEntries(index) {
         if(index===keyboardMenuIndex)return keyboardLayouts.map(function(id){
             return {text:manager.input.layoutName(id),name:"keyboard-layout-"+id,action:"keyboard-layout",id:id,checked:id===manager.input.keyboard.layout}})
         if(index===barEntries.length) {
@@ -752,7 +818,7 @@ Rectangle {
         }
         let kind=barEntries[index]?barEntries[index].kind:""
         let ready=!desktopFiles.busy
-        if(kind==="app-file")return [{text:"Close Window",key:"⌘W",action:"close-active-window",name:"file-close-window",
+        if(kind==="app-file")return [{text:"Close Window",command:"file.close-window",action:"close-active-window",name:"file-close-window",
             id:manager.desktopActive ? currentShellWindow() : manager.activeWindowId,
             enabled:manager.desktopActive ? canCloseShellWindow() : manager.canCloseActiveWindow}]
             // With the Launcher in front: the Applications window, whose Add To Launcher adds one (Lily
@@ -763,22 +829,39 @@ Rectangle {
         if(kind==="sherlock-find")return [
             {text:"Find Files",key:"⌘F",action:"sherlock-files",name:"sherlock-find-files"},
             {text:"Find by Content",key:"⌘G",action:"sherlock-contents",name:"sherlock-find-contents"}]
+        // The 9.2.2 Finder's File menu with the desktop in front (Lily Hewitt's VM, 2026-12-31), in its order,
+        // names and keys; this desktop's own commands follow, after a line (Lily Hewitt: keep them).
+        const printing=manager.printing && manager.printing.available
         if(kind==="desktop-file")return [
-            {text:"New Folder…",action:"new-folder",enabled:ready},
-            {text:"Open",action:"selection",enabled:desktopFiles.selectionCount>0 && ready},
-            {text:"Open With…",action:"open-with",enabled:desktopFiles.selectedDocument!=="" && ready},
-            {text:"Move To Trash",action:"trash",enabled:desktopFiles.canModifySelection && ready},
-            {text:"Close Window",action:"close-active-window",enabled:false},
+            {text:"New Folder",command:"file.new-folder",action:"new-folder",enabled:ready},
+            {text:"Open",command:"file.open",action:"selection",enabled:desktopFiles.selectionCount>0 && ready},
+            {text:"Print",command:"file.print",action:"print",name:"file-print",enabled:printing && desktopFiles.selectedDocument!=="" && ready},
+            {text:"Move To Trash",command:"file.move-to-trash",action:"trash",enabled:desktopFiles.canModifySelection && ready},
+            {text:"Close Window",command:"file.close-window",action:"close-active-window",enabled:false},
             {separator:true,action:"separator"},
-            {text:"Get Info",action:"get-info",enabled:desktopFiles.selectionCount===1},
+            // The Get Info window has only General Information here (no file sharing or application memory).
+            {text:"Get Info",action:"get-info-menu",name:"file-get-info",enabled:desktopFiles.selectionCount===1,children:[
+                {text:"General Information",command:"file.get-info",action:"get-info",name:"get-info-general"},
+                {text:"Sharing…",action:"none",enabled:false},
+                {text:"Memory",action:"none",enabled:false}]},
             {text:"Label",action:"label-menu",enabled:desktopFiles.canModifySelection && ready,children:desktop.labelEntries()},
-            {text:"Duplicate",action:"duplicate",enabled:desktopFiles.canModifySelection && ready},
-            {text:"Rename…",action:"rename",enabled:Boolean(desktopFiles.renameTarget.key) && ready},
-            {text:"Add To Favorites",action:"add-to-favorites",name:"file-add-favorites",enabled:desktopFiles.selectionCount>0 && ready},
-            {text:"Add To Launcher",action:"add-to-launcher",name:"file-add-launcher",enabled:desktopFiles.selectionCount>0 && ready},
+            {text:"Duplicate",command:"file.duplicate",action:"duplicate",enabled:desktopFiles.canModifySelection && ready},
+            {text:"Make Alias",command:"file.make-alias",action:"make-alias",name:"file-make-alias",enabled:desktopFiles.canModifySelection && ready},
+            {text:"Add To Favorites",command:"file.add-to-favorites",action:"add-to-favorites",name:"file-add-favorites",enabled:desktopFiles.selectionCount>0 && ready},
+            // Put Away with a disk selected ejects it, as the 9.2.2 Finder does.
+            {text:"Put Away",command:"file.put-away",action:"eject",name:"file-put-away",enabled:desktopFiles.selectedDrive!=="" && manager.removableMedia.canEject(desktopFiles.selectedDrive)},
+            {text:"Encrypt",command:"file.encrypt",action:"encrypt",name:"file-encrypt",enabled:false},
             {separator:true,action:"separator"},
-            {text:"Find…",key:"⌘F",action:"sherlock",name:"file-find"},
+            {text:"Find…",command:"file.find",action:"sherlock",name:"file-find"},
+            {text:"Search Internet…",command:"file.search-internet",action:"search-internet",name:"file-search-internet",enabled:false},
+            {text:"Show Original",command:"file.show-original",action:"show-original",name:"file-show-original",enabled:desktopFiles.selectedAliasTarget!==""},
             {separator:true,action:"separator"},
+            {text:"Page Setup…",command:"file.page-setup",action:"page-setup",name:"file-page-setup",enabled:printing},
+            {text:"Print Desktop…",command:"file.print-window",action:"print-desktop",name:"file-print-desktop",enabled:printing},
+            {separator:true,action:"separator"},
+            {text:"Open With…",command:"file.open-with",action:"open-with",enabled:desktopFiles.selectedDocument!=="" && ready},
+            {text:"Rename…",command:"file.rename",action:"rename",enabled:Boolean(desktopFiles.renameTarget.key) && ready},
+            {text:"Add To Launcher",command:"file.add-to-launcher",action:"add-to-launcher",name:"file-add-launcher",enabled:desktopFiles.selectionCount>0 && ready},
             {text:"Open Desktop Folder",action:"desktop-folder"}]
         // Edit as in the 9.2.2 Finder (checked in Lily Hewitt's 9.2.2 VM): no separator before Show Clipboard.
         // Copy with icons selected copies their names as text, one per line, as the Finder does.
@@ -787,23 +870,27 @@ Rectangle {
         // A desk accessory in front that has edit commands (Scrapbook) takes Cut, Copy, Paste and Clear.
         let accessory=desktop.editAccessory()
         if(kind==="desktop-edit" && accessory)return [
-            {text:"Undo",key:"⌘Z",action:"none",enabled:false},
+            {text:"Undo",command:"edit.undo",action:"none",enabled:false},
             {separator:true,action:"separator"},
-            {text:"Cut",key:"⌘X",action:"accessory-edit",id:"cut",name:"edit-cut",enabled:accessory.editCommands.cut===true},
-            {text:"Copy",key:"⌘C",action:"accessory-edit",id:"copy",name:"edit-copy",enabled:accessory.editCommands.copy===true},
-            {text:"Paste",key:"⌘V",action:"accessory-edit",id:"paste",name:"edit-paste",enabled:accessory.editCommands.paste===true},
-            {text:"Clear",action:"accessory-edit",id:"clear",name:"edit-clear",enabled:accessory.editCommands.clear===true},
-            {text:"Select All",key:"⌘A",action:"none",enabled:false},
-            {text:"Show Clipboard",action:"show-clipboard",name:"show-clipboard",enabled:Boolean(manager.clipboard)}]
+            {text:"Cut",command:"edit.cut",action:"accessory-edit",id:"cut",name:"edit-cut",enabled:accessory.editCommands.cut===true},
+            {text:"Copy",command:"edit.copy",action:"accessory-edit",id:"copy",name:"edit-copy",enabled:accessory.editCommands.copy===true},
+            {text:"Paste",command:"edit.paste",action:"accessory-edit",id:"paste",name:"edit-paste",enabled:accessory.editCommands.paste===true},
+            {text:"Clear",command:"edit.clear",action:"accessory-edit",id:"clear",name:"edit-clear",enabled:accessory.editCommands.clear===true},
+            {text:"Select All",command:"edit.select-all",action:"none",enabled:false},
+            {text:"Show Clipboard",command:"edit.show-clipboard",action:"show-clipboard",name:"show-clipboard",enabled:Boolean(manager.clipboard)},
+            {separator:true,action:"separator"},
+            {text:"Preferences…",command:"edit.preferences",action:"finder-preferences",name:"edit-preferences",enabled:false}]
         if(kind==="desktop-edit")return [
-            {text:"Undo",key:"⌘Z",action:"none",enabled:false},
+            {text:"Undo",command:"edit.undo",action:"none",enabled:false},
             {separator:true,action:"separator"},
-            {text:"Cut",key:"⌘X",action:"none",enabled:false},
-            {text:"Copy",key:"⌘C",action:"copy-names",name:"edit-copy",enabled:desktopFiles.selectionCount>0 && Boolean(manager.clipboard)},
-            {text:"Paste",key:"⌘V",action:"none",enabled:false},
+            {text:"Cut",command:"edit.cut",action:"none",enabled:false},
+            {text:"Copy",command:"edit.copy",action:"copy-names",name:"edit-copy",enabled:desktopFiles.selectionCount>0 && Boolean(manager.clipboard)},
+            {text:"Paste",command:"edit.paste",action:"none",enabled:false},
             {text:"Clear",action:"none",enabled:false},
-            {text:"Select All",key:"⌘A",action:"select-all",name:"edit-select-all"},
-            {text:"Show Clipboard",action:"show-clipboard",name:"show-clipboard",enabled:Boolean(manager.clipboard)}]
+            {text:"Select All",command:"edit.select-all",action:"select-all",name:"edit-select-all"},
+            {text:"Show Clipboard",command:"edit.show-clipboard",action:"show-clipboard",name:"show-clipboard",enabled:Boolean(manager.clipboard)},
+            {separator:true,action:"separator"},
+            {text:"Preferences…",command:"edit.preferences",action:"finder-preferences",name:"edit-preferences",enabled:false}]
         if(kind==="app-edit")return [
             {text:"Undo",key:"⌘Z",action:"edit",id:44,name:"edit-undo"},
             {separator:true,action:"separator"},
@@ -813,34 +900,63 @@ Rectangle {
             {text:"Clear",action:"edit",id:-111,name:"edit-clear"},
             {text:"Select All",key:"⌘A",action:"edit",id:30,name:"edit-select-all"},
             {text:"Show Clipboard",action:"show-clipboard",name:"show-clipboard",enabled:Boolean(manager.clipboard)}]
-        if(kind==="desktop-view")return [{text:"Clean Up",action:"clean-up"}]
+        // The 9.2.2 Finder's View menu with the desktop in front: the desktop is icons or buttons, never a
+        // list or a window, and has no columns.
+        if(kind==="desktop-view")return [
+            {text:"as Icons",command:"view.as-icons",action:"view-as",id:"icons",name:"view-as-icons",checked:true},
+            {text:"as Buttons",command:"view.as-buttons",action:"view-as",id:"buttons",name:"view-as-buttons",enabled:false},
+            {text:"as List",command:"view.as-list",action:"none",enabled:false},
+            {separator:true,action:"separator"},
+            {text:"as Window",action:"none",enabled:false},
+            {text:"as Pop-up Window",action:"none",enabled:false},
+            {separator:true,action:"separator"},
+            {text:"Clean Up",command:"view.clean-up",action:"clean-up"},
+            {text:"Arrange",action:"arrange-menu",name:"view-arrange",enabled:ready,children:[
+                {text:"by Name",action:"arrange",id:"name",name:"arrange-name"},
+                {text:"by Date Modified",action:"arrange",id:"modified",name:"arrange-modified"},
+                {text:"by Date Created",action:"arrange",id:"created",name:"arrange-created"},
+                {text:"by Size",action:"arrange",id:"size",name:"arrange-size"},
+                {text:"by Kind",action:"arrange",id:"kind",name:"arrange-kind"},
+                {text:"by Label",action:"arrange",id:"label",name:"arrange-label"}]},
+            {text:"Reset Column Positions",action:"none",enabled:false},
+            {separator:true,action:"separator"},
+            {text:"View Options…",command:"view.view-options",action:"view-options",name:"view-options",enabled:false}]
         if(kind==="window"){
             let windows=manager.windowMenu().filter(function(w){return !menuOutput || w.output===menuOutput})
                 .map(function(w){return {text:w.title,action:"window",id:w.id,checked:w.active}})
-            return windows.length?windows:[{text:"No Open Windows",action:"none",enabled:false}]
+            // 9.2.2's Window menu starts with the Desktop, ticked while it is in front.
+            return [{text:"Desktop",action:"activate-desktop",name:"window-desktop",checked:manager.desktopActive && !windows.some(function(w){return w.active})},
+                    {separator:true,action:"separator"}].concat(windows)
         }
-        // As in 9.2.2 (Eject and Erase Disk aside): Sleep, Restart and Shut Down only in a whole session.
+        // The 9.2.2 Finder's Special menu (Lily Hewitt's VM, 2026-12-31); Sleep, Restart and Shut Down only in a
+        // whole session. This desktop's own commands follow after a line: Lock Screen and Log Out, then Game Mode.
         if(kind==="special")return [
-            // As the 9.2.2 Finder's (reference VM, 2026-11-04): Empty Trash, a line, Eject, a line, power.
-            {text:"Empty Trash…",key:"⇧⌘⌫",action:"empty-trash",name:"empty-trash",enabled:ready},
+            {text:"Empty Trash…",command:"special.empty-trash",action:"empty-trash",name:"empty-trash",enabled:ready},
             {separator:true,action:"separator"},
-            {text:"Eject",key:"⌘E",action:"eject",enabled:desktopFiles.selectedDrive!=="" && manager.removableMedia.canEject(desktopFiles.selectedDrive)},
-            {separator:true,action:"separator"}].concat(manager.gameModeAvailable ? [
+            {text:"Eject",command:"special.eject",action:"eject",enabled:desktopFiles.selectedDrive!=="" && manager.removableMedia.canEject(desktopFiles.selectedDrive)},
+            {text:"Burn CD…",action:"none",name:"burn-cd",enabled:false},
+            {text:"Erase Disk…",command:"special.erase-disk",action:"erase-disk",name:"erase-disk",enabled:false}].concat(manager.powerAvailable ? [
+            {separator:true,action:"separator"},
+            {text:"Sleep",command:"special.sleep",action:"sleep"},
+            {text:"Restart",command:"special.restart",action:"restart"},
+            {text:"Shut Down",command:"special.shut-down",action:"shut-down"}] : []).concat([
+            {separator:true,action:"separator"}]).concat(manager.powerAvailable ? [
+            // Not in 9.2.2 (Lily Hewitt, 2026-11-11): lock before walking away; Control-Option-L (the
+            // session's own key, so it isn't in the shortcut table).
+            {text:"Lock Screen",key:"⌃⌥L",action:"lock-screen",name:"lock-screen"}] : []).concat([
+            {text:"Log Out",command:"special.log-out",action:"quit"}]).concat(manager.gameModeAvailable ? [
             // Not in 9.2.2 (Lily Hewitt, 2026-12-26 and 12-30): every game in a Platinum library on its own
             // screen (docs/game-mode.md); a game Game Mode can't find by itself is added in GameModeWindow.qml.
-            {text:"Game Mode",action:"game-mode",name:"game-mode"},
-            {text:"Add a Game to Game Mode…",action:"game-mode-add",name:"game-mode-add"},
-            {separator:true,action:"separator"}] : []).concat(manager.powerAvailable ? [
-            // Not in 9.2.2 (Lily Hewitt, 2026-11-11): lock before walking away; Control-Option-L too.
-            {text:"Lock Screen",key:"⌃⌥L",action:"lock-screen",name:"lock-screen"},
-            {text:"Sleep",action:"sleep"},
-            {text:"Restart",action:"restart"},
-            {text:"Shut Down",action:"shut-down"},
-            {separator:true,action:"separator"}] : []).concat([
-            {text:"Log Out",action:"quit"}])
-        return [{text:"Help Center",key:"⌘?",action:"help"},
             {separator:true,action:"separator"},
-            {text:"About Platinum Dreams…",action:"about"}]
+            {text:"Game Mode",action:"game-mode",name:"game-mode"},
+            {text:"Add a Game to Game Mode…",action:"game-mode-add",name:"game-mode-add"}] : [])
+        // The 9.2.2 Finder's Help menu; About Platinum Reality is this desktop's own.
+        return [{text:"Help Center",command:"help.help-center",action:"help",name:"help-center"},
+            {text:"Show Balloons",command:"help.show-balloons",action:"show-balloons",name:"show-balloons",enabled:false},
+            {separator:true,action:"separator"},
+            {text:"Mac Help",command:"help.mac-help",action:"help",name:"mac-help"},
+            {separator:true,action:"separator"},
+            {text:"About Platinum Reality…",action:"about"}]
     }
     // A strip menu lays itself out under the still pointer as it appears; the row that passes under
     // it isn't being pointed at. Until the pointer has had a moment, entering a row opens no submenu
@@ -1372,17 +1488,32 @@ Rectangle {
     Shortcut {sequence:"F10";autoRepeat:false
         enabled:manager.desktopActive && !manager.shellModal && !manager.nativeDragging && !manager.windowMoveActive
         onActivated:{desktop.showMenuOn(0,manager.focusedOutput());desktop.menuKeyboardMode=true}}
-    Shortcut {objectName:"fallback-close-window-shortcut";sequence:"Meta+W";autoRepeat:false
-        enabled:!manager.shellModal && !manager.menuOpen && desktop.barEntries.some(function(m){return m.kind==="app-file"}) &&
-                (manager.desktopActive ? desktop.canCloseShellWindow() : manager.canCloseActiveWindow)
-        onActivated:desktop.dispatchShellCommand("close-active-window",0)}
-    Shortcut {sequence:"Meta+H";enabled:!manager.shellModal;onActivated:manager.hideApplication()}
+    // The menu commands' keys (MenuShortcuts): each runs its menu item while that item is in one of the
+    // desktop's menus and can be chosen, so a key never does what its menu wouldn't.
+    // (A Shortcut finds its window through its parent item, so each sits in an empty Item.)
+    Repeater {
+        model:manager.menuShortcuts.commands
+        delegate:Item {
+            required property var modelData
+            Shortcut {
+                objectName:"menu-shortcut-"+modelData.id
+                sequences:desktop.shortcutSequences(modelData.sequence);autoRepeat:false
+                enabled:modelData.sequence!=="" && !manager.shellModal && !manager.menuOpen && !manager.nativeDragging &&
+                        desktop.commandAvailable(modelData.id)
+                onActivated:desktop.runMenuCommand(modelData.id)
+                onActivatedAmbiguously:activated()
+            }
+        }
+    }
+    // Hide has no key in 9.2.2; Command-H hides an application (this desktop's), except where the
+    // Finder's File menu takes it for Search Internet.
+    Shortcut {sequence:"Meta+H";enabled:!manager.shellModal && !desktop.commandAvailable("file.search-internet");onActivated:manager.hideApplication()}
     // Command-? opens the Help Center, as on a Mac (? is Shift-/ on most layouts).
     // A shifted chord has several spellings (Command-Shift-3 is also Command-#). A real keyboard's
     // layout offers Qt all of them, so more than one listed sequence matches and Qt reports the
     // match as ambiguous instead of activating it: both signals do the same (Lily Hewitt, 2026-11-02:
     // the screenshot keys did nothing; the tests' synthetic keys carry no layout and matched once).
-    Shortcut {sequences:["Meta+?","Meta+Shift+?","Meta+Shift+/"];autoRepeat:false;enabled:!manager.shellModal && !manager.nativeDragging
+    Shortcut {sequences:["Meta+?","Meta+Shift+?","Meta+Shift+/"];autoRepeat:false;enabled:!manager.shellModal && !manager.nativeDragging && !desktop.commandAvailable("help.mac-help")
               onActivated:{desktop.closeMenu();desktop.showHelp("welcome")}
               onActivatedAmbiguously:activated()}
     // Frees a pointer that a game locked or confined. Only bound while one is captured, so the
@@ -1402,11 +1533,6 @@ Rectangle {
     Shortcut {sequence:"Meta+Shift+P";autoRepeat:false;enabled:!manager.shellModal && !manager.nativeDragging
               onActivated:desktop.copyScreenshot(true);onActivatedAmbiguously:activated()}
     Shortcut {sequence:"Escape";enabled:manager.desktopActive && !manager.shellModal && (desktopFiles.dragging || desktopFiles.selecting);onActivated:desktopFiles.selecting ? desktopFiles.cancelSelection() : desktopFiles.cancelDrag()}
-    // Special ▸ Empty Trash… (Command-Shift-Delete), asking first as the menu item does.
-    Shortcut {sequence:"Meta+Shift+Backspace";autoRepeat:false;enabled:manager.desktopActive && !manager.menuOpen && !manager.shellModal && !desktopFiles.busy
-              onActivated:desktop.confirmEmptyTrash();onActivatedAmbiguously:activated()}
-    Shortcut {sequences:["Meta+I","Ctrl+I"];enabled:manager.desktopActive && !manager.menuOpen && !manager.shellModal && desktopFiles.selectionCount===1;onActivated:desktop.showInfo()}
-    Shortcut {sequences:["Meta+O","Ctrl+O"];enabled:manager.desktopActive && !manager.menuOpen && !manager.shellModal && !desktopFiles.busy;onActivated:desktopFiles.openSelected()}
     // Typing on the active desktop selects an icon by name (DesktopItems::typeSelect); letters
     // typed within a second of each other build one name, as in the 9.2.2 Finder.
     property string typedName: ""
@@ -1420,19 +1546,9 @@ Rectangle {
         desktopFiles.typeSelect(desktop.typedName)
         event.accepted=true
     }
-    Shortcut {sequences:["Meta+C","Ctrl+C"];enabled:manager.desktopActive && !manager.menuOpen && !manager.shellModal && desktopFiles.selectionCount>0;onActivated:desktop.copySelectedNames()}
-    Shortcut {sequences:["Meta+A","Ctrl+A"];enabled:manager.desktopActive && !manager.menuOpen && !manager.shellModal;onActivated:desktopFiles.selectAll()}
-    Shortcut {sequences:["Meta+Shift+N","Ctrl+Shift+N"];enabled:manager.desktopActive && !manager.menuOpen && !manager.shellModal && !desktopFiles.busy;onActivated:desktop.promptName("create")}
     // Control Strip ▸ Hot key to show/hide: Command-Control-S, wherever the keyboard is.
     Shortcut {sequence:"Meta+Ctrl+S";autoRepeat:false;enabled:desktop.appearance.controlStripHotKey && !manager.shellModal
               onActivated:desktop.appearance.apply(desktop.appearance.shadeDuration,!desktop.appearance.controlStripVisible)}
-    // Command-F: Find (Sherlock), as the 9.2.2 Finder's File menu.
-    Shortcut {sequence:"Meta+F";autoRepeat:false;enabled:manager.desktopActive && !manager.menuOpen && !manager.shellModal
-              onActivated:desktop.dispatchShellCommand("sherlock",0)}
-    Shortcut {sequence:"F2";enabled:manager.desktopActive && !manager.menuOpen && !manager.shellModal && !desktopFiles.busy;onActivated:desktop.promptName("rename")}
-    Shortcut {sequences:["Meta+E","Ctrl+E"];enabled:manager.desktopActive && !manager.menuOpen && !manager.shellModal && desktopFiles.selectedDrive!=="";onActivated:manager.removableMedia.eject(desktopFiles.selectedDrive)}
-    Shortcut {sequences:["Meta+D","Ctrl+D"];enabled:manager.desktopActive && !manager.menuOpen && !manager.shellModal && !desktopFiles.busy && desktopFiles.canModifySelection;onActivated:desktopFiles.duplicateSelected()}
-    Shortcut {sequences:["Meta+Backspace","Ctrl+Backspace"];enabled:manager.desktopActive && !manager.menuOpen && !manager.shellModal && !desktopFiles.busy && desktopFiles.canModifySelection;onActivated:desktopFiles.trashSelected()}
     Connections {
         target: manager
         function onErrorOccurred(message) { desktop.statusMessage = message }

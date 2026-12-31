@@ -804,6 +804,94 @@ bool DesktopItems::duplicateSelected()
 {
     return startOperation(Operation::duplicate, selectedFilePaths());
 }
+bool DesktopItems::makeAliasSelected()
+{
+    const auto paths = selectedFilePaths();
+    if (m_busy || paths.isEmpty())
+        return false;
+    QStringList made;
+    for (const auto &path : paths)
+    {
+        const auto result = m_operations.makeAlias(path);
+        if (!result.ok)
+        {
+            emit errorOccurred(result.error);
+            break;
+        }
+        made.append(QFileInfo(result.path).absoluteFilePath());
+    }
+    if (made.isEmpty())
+        return false;
+    refresh();
+    QSet<QString> selected;
+    for (const auto &entry : m_entries)
+        if (made.contains(QFileInfo(entry.path).absoluteFilePath()))
+            selected.insert(entry.key);
+    m_selected = selected;
+    notifySelection();
+    return made.size() == paths.size();
+}
+bool DesktopItems::arrange(const QString &order)
+{
+    static const QStringList orders = {"name", "modified", "created", "size", "kind", "label"};
+    if (m_busy || !orders.contains(order))
+        return false;
+    QCollator collator;
+    collator.setCaseSensitivity(Qt::CaseInsensitive);
+    collator.setNumericMode(true);
+    auto sorted = m_entries;
+    const auto info = [](const Entry &entry) { return QFileInfo(entry.path); };
+    // The newest and the largest first, as the 9.2.2 Finder arranges them; names break ties.
+    std::stable_sort(sorted.begin(), sorted.end(), [&](const Entry &a, const Entry &b)
+                     {
+        if (order == "modified" && info(a).lastModified() != info(b).lastModified())
+            return info(a).lastModified() > info(b).lastModified();
+        if (order == "created" && info(a).birthTime() != info(b).birthTime())
+            return info(a).birthTime() > info(b).birthTime();
+        if (order == "size" && info(a).size() != info(b).size())
+            return info(a).size() > info(b).size();
+        if (order == "kind")
+        {
+            const auto kind = [&](const Entry &e) { return info(e).isDir() ? QString(" folder") : info(e).suffix().toLower(); };
+            if (kind(a) != kind(b))
+                return collator.compare(kind(a), kind(b)) < 0;
+        }
+        if (order == "label")
+        {
+            const auto la = FileLabels::label(a.path, m_profile), lb = FileLabels::label(b.path, m_profile);
+            if (la != lb)
+                return (la == 0 ? 8 : la) < (lb == 0 ? 8 : lb);
+        }
+        return collator.compare(a.name, b.name) < 0; });
+    // arrangeMissing() places items in m_entries' order; the model's rows keep theirs.
+    m_positions.clear();
+    std::swap(m_entries, sorted);
+    arrangeMissing();
+    std::swap(m_entries, sorted);
+    if (!m_entries.isEmpty())
+        emit dataChanged(index(0), index(rowCount() - 1), {XRole, YRole});
+    return savePositions();
+}
+bool DesktopItems::selectPath(const QString &path)
+{
+    const auto wanted = QFileInfo(path).absoluteFilePath();
+    for (const auto &entry : m_entries)
+        if (!entry.path.isEmpty() && QFileInfo(entry.path).absoluteFilePath() == wanted)
+        {
+            m_selected = {entry.key};
+            notifySelection();
+            return true;
+        }
+    return false;
+}
+QString DesktopItems::selectedAliasTarget() const
+{
+    const auto paths = selectedFilePaths();
+    if (paths.size() != 1 || !QFileInfo(paths.first()).isSymLink())
+        return {};
+    const QFileInfo original(QFileInfo(paths.first()).symLinkTarget());
+    return original.exists() ? original.absoluteFilePath() : QString();
+}
 QVariantList DesktopItems::labelChoices() const
 {
     QVariantList result;

@@ -1,5 +1,6 @@
 #pragma once
 #include "energy_settings.hpp"
+#include "finder/menu_shortcuts.hpp"
 #include "sticky_notes.hpp"
 #include "input_settings.hpp"
 #include "interface_sounds.hpp"
@@ -266,6 +267,8 @@ class NativeManager final : public QAbstractListModel
     Q_PROPERTY(QObject *input READ input CONSTANT)
     // The Energy Saver panel's choices (EnergySettings).
     Q_PROPERTY(QObject *energy READ energy CONSTANT)
+    // The menu commands' keys, 9.2.2's or the user's (MenuShortcuts; Keyboard ▸ Menu Shortcuts…).
+    Q_PROPERTY(QObject *menuShortcuts READ menuShortcuts CONSTANT)
     // Sticky Notes on the desktop (StickyNotes).
     Q_PROPERTY(QObject *stickies READ stickies CONSTANT)
     // Note Pad's eight pages (NotePad).
@@ -395,6 +398,7 @@ class NativeManager final : public QAbstractListModel
     QObject *appearance() const;
     QObject *input() const;
     QObject *energy() const;
+    QObject *menuShortcuts() const;
     QObject *stickies() const;
     QObject *notePad() const;
     QObject *scrapbook() const;
@@ -806,6 +810,7 @@ class NativeManager final : public QAbstractListModel
     AppearanceSettings *m_appearance;
     InputSettings *m_input = nullptr;
     EnergySettings *m_energy = nullptr;
+    MenuShortcuts *m_menuShortcuts = nullptr;
     StickyNotes *m_stickies = nullptr;
     NotePad *m_notePad = nullptr;
     Scrapbook *m_scrapbook = nullptr;

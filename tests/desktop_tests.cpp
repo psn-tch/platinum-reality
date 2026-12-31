@@ -1,5 +1,6 @@
 #include <QDateTime>
 #include <QCursor>
+#include "finder/menu_shortcuts.hpp"
 #include "applications/application_catalog.hpp"
 #include "desktop/appearance_settings.hpp"
 #include "desktop/alert_sounds.hpp"
@@ -3497,6 +3498,106 @@ class DesktopTests : public QObject
         QTest::keyClick(&view, Qt::Key_Escape);
         QTRY_VERIFY(!pictures->property("opened").toBool());
         QCOMPARE(settings->wallpaperPath(), wallpaper);
+    }
+    void desktopMenusFollow922AndShowTheUsersKeys()
+    {
+        // Lily Hewitt, 2026-12-31: the menus as close to 9.2.2 as can be, in order, names and keys (her
+        // 9.2.2 VM's Finder with the desktop in front), and a key the user changes shows and works.
+        QTemporaryDir root;
+        QQuickView view;
+        view.resize(1120, 760);
+        NativeManager manager(nullptr, &view, root.path(), root.path() + "/profile", {});
+        auto *items = qobject_cast<DesktopItems *>(manager.desktopItems());
+        QVERIFY(items);
+        {
+            QFile big(items->directory() + "/Big.txt"), small(items->directory() + "/Small.txt");
+            QVERIFY(big.open(QIODevice::WriteOnly) && big.write(QByteArray(4096, 'b')) == 4096);
+            QVERIFY(small.open(QIODevice::WriteOnly) && small.write("s") == 1);
+        }
+        items->refresh();
+        const auto key = [&](const QString &name)
+        {
+            for (int row = 0; row < items->rowCount(); ++row)
+                if (items->data(items->index(row), DesktopItems::NameRole).toString() == name)
+                    return items->data(items->index(row), DesktopItems::KeyRole).toString();
+            return QString();
+        };
+        const auto row = [&](const QString &name)
+        {
+            for (int r = 0; r < items->rowCount(); ++r)
+                if (items->data(items->index(r), DesktopItems::NameRole).toString() == name)
+                    return r;
+            return -1;
+        };
+        view.rootContext()->setContextProperty("manager", &manager);
+        view.setSource(QUrl("qrc:/desktop/src/desktop/Desktop.qml"));
+        QVERIFY(view.status() != QQuickView::Error);
+        const auto clearView = qScopeGuard([&] { view.setSource({}); });
+        view.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&view));
+        auto *desktop = view.rootObject();
+        desktop->forceActiveFocus();
+        // Each menu's rows as "text<TAB>key" ("-" for a line), as the menu would show them.
+        const auto rows = [&](int index)
+        {
+            QVariant entries;
+            QMetaObject::invokeMethod(desktop, "shellMenuEntries", Q_RETURN_ARG(QVariant, entries), Q_ARG(QVariant, index));
+            QStringList result;
+            for (const auto &entry : entries.value<QJSValue>().toVariant().toList())
+            {
+                const auto map = entry.toMap();
+                result << (map.value("separator").toBool() ? QString("-")
+                                                           : map.value("text").toString() + "\t" + map.value("key").toString());
+            }
+            return result;
+        };
+        QCOMPARE(rows(1), (QStringList{"New Folder\t⌘N", "Open\t⌘O", "Print\t⌘P", "Move To Trash\t⌘⌫", "Close Window\t⌘W", "-",
+                                       "Get Info\t", "Label\t", "Duplicate\t⌘D", "Make Alias\t⌘M", "Add To Favorites\t⌘T",
+                                       "Put Away\t⌘Y", "Encrypt\t", "-",
+                                       "Find…\t⌘F", "Search Internet…\t⌘H", "Show Original\t⌘R", "-",
+                                       "Page Setup…\t", "Print Desktop…\t", "-",
+                                       "Open With…\t", "Rename…\tF2", "Add To Launcher\t", "Open Desktop Folder\t"}));
+        QCOMPARE(rows(2), (QStringList{"Undo\t⌘Z", "-", "Cut\t⌘X", "Copy\t⌘C", "Paste\t⌘V", "Clear\t", "Select All\t⌘A",
+                                       "Show Clipboard\t", "-", "Preferences…\t"}));
+        QCOMPARE(rows(3), (QStringList{"as Icons\t", "as Buttons\t", "as List\t", "-", "as Window\t", "as Pop-up Window\t", "-",
+                                       "Clean Up\t", "Arrange\t", "Reset Column Positions\t", "-", "View Options…\t⌘J"}));
+        // A preview has no power commands (the host's): Empty Trash, Eject, Burn CD, Erase Disk, then Log Out.
+        QCOMPARE(rows(5), (QStringList{"Empty Trash…\t⇧⌘⌫", "-", "Eject\t⌘E", "Burn CD…\t", "Erase Disk…\t", "-", "Log Out\t"}));
+        QCOMPARE(rows(6), (QStringList{"Help Center\t", "Show Balloons\t", "-", "Mac Help\t⌘?", "-", "About Platinum Reality…\t"}));
+
+        // The user's key: shown in the menu, and the one that works; 9.2.2's no longer does.
+        auto *shortcuts = qobject_cast<MenuShortcuts *>(manager.menuShortcuts());
+        QVERIFY(shortcuts && shortcuts->set("file.new-folder", "Meta+Shift+N"));
+        QCOMPARE(rows(1).first(), QString("New Folder\t⇧⌘N"));
+        auto *nameDialog = desktop->findChild<QObject *>("desktop-name-dialog");
+        QVERIFY(nameDialog);
+        QTest::keyClick(&view, Qt::Key_N, Qt::MetaModifier);
+        QTest::qWait(100);
+        QVERIFY(!nameDialog->property("opened").toBool());
+        QTest::keyClick(&view, Qt::Key_N, Qt::MetaModifier | Qt::ShiftModifier);
+        QTRY_VERIFY(nameDialog->property("opened").toBool());
+        QTest::keyClick(&view, Qt::Key_Escape);
+        QTRY_VERIFY(!nameDialog->property("visible").toBool());
+        desktop->forceActiveFocus();
+
+        // Make Alias (Command-M): "Small.txt alias" beside it, selected; Show Original (Command-R) goes back.
+        items->select(key("Small.txt"));
+        QTest::keyClick(&view, Qt::Key_M, Qt::MetaModifier);
+        QTRY_VERIFY(QFileInfo(items->directory() + "/Small.txt alias").isSymLink());
+        QTRY_COMPARE(items->selectedPaths(), QStringList{items->directory() + "/Small.txt alias"});
+        QCOMPARE(items->selectedAliasTarget(), QFileInfo(items->directory() + "/Small.txt").absoluteFilePath());
+        QTest::keyClick(&view, Qt::Key_R, Qt::MetaModifier);
+        QTRY_COMPARE(items->selectedPaths(), QStringList{items->directory() + "/Small.txt"});
+        QCOMPARE(items->selectedAliasTarget(), QString()); // the original isn't an alias
+
+        // View ▸ Arrange ▸ by Size: the larger file comes first, in the same column, higher up.
+        QVERIFY(QMetaObject::invokeMethod(desktop, "dispatchShellCommand", Q_ARG(QVariant, "arrange"), Q_ARG(QVariant, "size")));
+        const auto y = [&](const QString &name) { return items->data(items->index(row(name)), DesktopItems::YRole).toInt(); };
+        const auto x = [&](const QString &name) { return items->data(items->index(row(name)), DesktopItems::XRole).toInt(); };
+        QCOMPARE(x("Big.txt"), x("Small.txt"));
+        QVERIFY2(y("Big.txt") < y("Small.txt"), qPrintable(QString("%1 %2").arg(y("Big.txt")).arg(y("Small.txt"))));
+        QVERIFY(QMetaObject::invokeMethod(desktop, "dispatchShellCommand", Q_ARG(QVariant, "arrange"), Q_ARG(QVariant, "name")));
+        QVERIFY(y("Big.txt") < y("Small.txt")); // B before S
     }
     void getInfoOpensModelessWindowsBoundToTheirItems()
     {
@@ -7345,8 +7446,8 @@ class DesktopTests : public QObject
         // dismiss first so each click opens exactly one menu.
         const auto dismiss = [&] { QTest::mouseClick(&view, Qt::LeftButton, {}, QPoint(600, 400)); };
         dismiss();
-        QVERIFY(click("bar-entry-4")); // Window: no Finder windows in this preview
-        QTRY_VERIFY(visualItem(view.contentItem(), "desktop-command-none"));
+        QVERIFY(click("bar-entry-4")); // Window: the Desktop, as 9.2.2's, ticked with no Finder windows open
+        QTRY_VERIFY(visualItem(view.contentItem(), "desktop-command-window-desktop"));
         dismiss();
         QVERIFY(click("bar-entry-5")); // Special
         // A preview has Log Out but never Sleep, Restart or Shut Down (the host's power).

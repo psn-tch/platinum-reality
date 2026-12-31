@@ -25,6 +25,9 @@ class DesktopItems final : public QAbstractListModel
     Q_PROPERTY(QString selectedDocument READ selectedDocument NOTIFY selectionChanged)
     // The one selected icon's folder when it is a mounted drive (Special ▸ Eject), else empty.
     Q_PROPERTY(QString selectedDrive READ selectedDrive NOTIFY selectionChanged)
+    // File ▸ Show Original: the item the one selected alias points at ("" unless one alias that
+    // still has its original is selected).
+    Q_PROPERTY(QString selectedAliasTarget READ selectedAliasTarget NOTIFY selectionChanged)
     Q_PROPERTY(bool dragging READ dragging NOTIFY dragChanged)
     Q_PROPERTY(QString dropTarget READ dropTarget NOTIFY dragChanged)
     Q_PROPERTY(bool selecting READ selecting NOTIFY selectionAreaChanged)
@@ -69,6 +72,7 @@ class DesktopItems final : public QAbstractListModel
     QVariantMap renameTarget() const;
     QString selectedDocument() const;
     QString selectedDrive() const;
+    QString selectedAliasTarget() const;
     bool dragging() const
     {
         return !m_dragPositions.isEmpty();
@@ -113,6 +117,12 @@ class DesktopItems final : public QAbstractListModel
     Q_INVOKABLE bool createFolder(QString name);
     Q_INVOKABLE bool renameItem(QString key, QString name);
     Q_INVOKABLE bool duplicateSelected();
+    // File ▸ Make Alias: "<name> alias" beside each selected item, selected afterwards as 9.2.2 does.
+    Q_INVOKABLE bool makeAliasSelected();
+    // View ▸ Arrange: Clean Up in this order ("name", "modified", "created", "size", "kind", "label").
+    Q_INVOKABLE bool arrange(const QString &order);
+    // Selects the desktop item at this path; false when it isn't on the desktop.
+    Q_INVOKABLE bool selectPath(const QString &path);
     // Label ▸: {index, name, color} for each of the seven labels.
     Q_INVOKABLE QVariantList labelChoices() const;
     // The label every selected item has (0 none), or -1 when they differ or nothing is selected.
