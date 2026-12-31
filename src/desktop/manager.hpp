@@ -435,6 +435,16 @@ class NativeManager final : public QAbstractListModel
     Q_INVOKABLE bool addApplicationToLauncher(const QString &id);
     // Opens what an alias in the Launcher is: its application, folder or document.
     Q_INVOKABLE void openLauncherItem(const QString &link);
+    // Opens an item as the Finder would: an application (.desktop), a folder or a document; false when
+    // it is gone (Location Manager's Auto-Open Items).
+    Q_INVOKABLE bool openItem(const QString &path);
+    // A folder's items for choosing one, as the Finder may show them (hidden ones left out), by name:
+    // [{name, path, folder}]; at most 2,000. Empty for a folder the Finder can't open.
+    Q_INVOKABLE QVariantList folderItems(const QString &path) const;
+    // Where an item is, for showing it as 9.2.2 does ("Appearance on toot toot"): {name, disk, exists,
+    // folders: [{name, path}] from the item (a folder) or its folder up to its disk's top, named as the
+    // Finder names it}.
+    Q_INVOKABLE QVariantMap itemPlace(const QString &path) const;
     // Once per login (not after Restart Desktop): starts the startup items that are On.
     void startStartupItems();
     // Once per Qt version: says when the running Qt differs from the one the desktop was built with.

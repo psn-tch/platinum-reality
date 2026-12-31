@@ -2532,7 +2532,7 @@ Rectangle {
         HandheldPanel {id:handheldPanel;service:manager ? manager.handheld : null}
         KeyboardPanel {id:keyboardPanel;settings:manager.input}
         LocationManagerPanel {id:locationManagerPanel;locations:manager.locations;wifi:wifiAlert.service;audio:soundPanel.service
-            appearance:desktop.appearance;startupItems:manager.startupItems}
+            appearance:desktop.appearance;startupItems:manager.startupItems;files:manager}
         MemoryPanel {id:memoryPanel;info:manager.memoryInfo}
         MonitorsPanel {id:monitorsPanel;sessionManager:manager}
         MousePanel {id:mousePanel;settings:manager.input}

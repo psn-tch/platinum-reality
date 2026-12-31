@@ -4135,6 +4135,66 @@ class DesktopTests : public QObject
         QVERIFY(QMetaObject::invokeMethod(panel, "switchTo", Q_ARG(QVariant, "Home")));
         QCOMPARE(wifi->property("joined").toString(), QString());
         QTRY_VERIFY(item("location-message")->property("text").toString().contains("not in range"));
+        // Auto-Open Items, as 9.2.2's (reference VM, 2026-12-31): no value until it is added; checking
+        // it shows the Auto-Open Items dialog, where Cancel adds nothing and Apply keeps the items.
+        QVERIFY(QDir().mkpath(root.filePath("ws/Documents")));
+        QFile notes(root.filePath("ws/Documents/notes.txt"));
+        QVERIFY(notes.open(QIODevice::WriteOnly));
+        notes.close();
+        const auto place = manager.itemPlace(notes.fileName());
+        QCOMPARE(place.value("name").toString(), QString("notes.txt"));
+        QCOMPARE(place.value("disk").toString(), QString("Hard Disk"));
+        QCOMPARE(place.value("folders").toList().size(), 2);
+        QCOMPARE(place.value("folders").toList().last().toMap().value("name").toString(), QString("Hard Disk"));
+        QVERIFY(click("location-setting-autoopen"));
+        QTRY_COMPARE(item("location-values-title")->property("text").toString(), QString("Values for “Auto-Open Items”"));
+        QCOMPARE(item("location-setting-info")->property("text").toString(),
+                 QString("None. This setting acquires a value only at the time it is added to a location."));
+        const auto entry = [&](const QString &name) {
+            const auto entries = panel->property("folderEntries").toList();
+            for (int i = 0; i < entries.size(); ++i)
+                if (entries[i].toMap().value("name").toString() == name)
+                    return "location-auto-open-entry-" + QString::number(i);
+            return QString();
+        };
+        const auto chooseNotes = [&] {
+            QTRY_VERIFY(panel->property("choosing").toBool());
+            QCOMPARE(item("control-panels-heading")->property("text").toString(), QString("Auto-Open Items"));
+            QCOMPARE(item("location-auto-open-disk")->property("text").toString(), QString("▭ Hard Disk"));
+            QTRY_VERIFY(!entry("Documents").isEmpty());
+            QVERIFY(click(entry("Documents")));
+            QVERIFY(click("location-auto-open-open"));
+            QTRY_VERIFY(!entry("notes.txt").isEmpty());
+            QVERIFY(click(entry("notes.txt")));
+            QVERIFY(click("location-auto-open-add"));
+            QTRY_COMPARE(panel->property("chosenItems").toStringList(), QStringList{notes.fileName()});
+        };
+        QVERIFY(click("location-check-autoopen"));
+        chooseNotes();
+        QVERIFY(click("location-auto-open-cancel"));
+        QTRY_VERIFY(!panel->property("choosing").toBool());
+        QVERIFY(!locations->settings("Home").contains("autoopen"));
+        QVERIFY(click("location-check-autoopen"));
+        chooseNotes();
+        QVERIFY(view.grabWindow().save(QCoreApplication::applicationDirPath() + "/artifacts/location-manager-auto-open.png"));
+        QVERIFY(click("location-auto-open-apply"));
+        QTRY_VERIFY(!panel->property("choosing").toBool());
+        QCOMPARE(locations->settings("Home").value("autoopen").toMap().value("items").toStringList(), QStringList{notes.fileName()});
+        QTRY_COMPARE(item("location-setting-info")->property("text").toString(), QString("Auto-Open Item: notes.txt on Hard Disk."));
+        // Edit shows the items kept; one removed there is gone once applied.
+        QVERIFY(click("location-edit"));
+        QTRY_VERIFY(panel->property("choosing").toBool());
+        QCOMPARE(panel->property("chosenItems").toStringList(), QStringList{notes.fileName()});
+        QVERIFY(click("location-auto-open-item-0"));
+        QVERIFY(click("location-auto-open-remove"));
+        QTRY_COMPARE(panel->property("chosenItems").toStringList(), QStringList{});
+        QVERIFY(click("location-auto-open-cancel"));
+        QTRY_VERIFY(!panel->property("choosing").toBool());
+        QCOMPARE(locations->settings("Home").value("autoopen").toMap().value("items").toStringList(), QStringList{notes.fileName()});
+        // An item that is gone is said when switching, not opened.
+        QVERIFY(QFile::remove(notes.fileName()));
+        QVERIFY(QMetaObject::invokeMethod(panel, "switchTo", Q_ARG(QVariant, "Home")));
+        QTRY_VERIFY(item("location-message")->property("text").toString().contains("“notes.txt” could not be found."));
         QVERIFY(QMetaObject::invokeMethod(panel, "switchTo", Q_ARG(QVariant, "")));
         QCOMPARE(locations->current(), QString());
     }

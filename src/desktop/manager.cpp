@@ -4000,32 +4000,79 @@ void NativeManager::openLauncherItem(const QString &link)
     if (!alias.isSymLink() || QFileInfo(alias.absolutePath()).canonicalFilePath() !=
                                   QFileInfo(LauncherItems::folder(m_profile)).canonicalFilePath())
         return;
-    const QFileInfo item(alias.symLinkTarget());
-    if (!item.exists())
-    {
+    if (!openItem(alias.symLinkTarget()))
         emit errorOccurred("The original item for “" + alias.fileName() + "” could not be found.");
-        return;
-    }
+}
+bool NativeManager::openItem(const QString &path)
+{
+    const QFileInfo item(path);
+    if (path.isEmpty() || !item.exists())
+        return false;
     if (item.suffix().compare("desktop", Qt::CaseInsensitive) == 0)
     {
         if (!m_catalog->ready())
         {
             // Opened once the applications are read, so an application is never opened as a document.
-            connect(m_catalog, &ApplicationCatalog::refreshed, this, [this, link] { openLauncherItem(link); },
+            connect(m_catalog, &ApplicationCatalog::refreshed, this, [this, path] { openItem(path); },
                     Qt::SingleShotConnection);
             m_catalog->refresh();
-            return;
+            return true;
         }
         if (const auto application = m_catalog->applicationForFile(item.absoluteFilePath()); !application.isEmpty())
         {
             launchApplication(application);
-            return;
+            return true;
         }
     }
     if (item.isDir())
         launchFinder(item.absoluteFilePath());
     else
         requestOpenDocument(item.absoluteFilePath());
+    return true;
+}
+QVariantList NativeManager::folderItems(const QString &path) const
+{
+    const FileOperations operations(m_workspace, FinderPlaces::trashFor(m_profile), FinderPlaces::volumes);
+    if (!operations.readableDirectory(path))
+        return {};
+    auto entries = QDir(path).entryInfoList(QDir::AllEntries | QDir::NoDotAndDotDot | QDir::Readable);
+    std::sort(entries.begin(), entries.end(), [](const QFileInfo &a, const QFileInfo &b)
+              { return QString::localeAwareCompare(a.fileName().toLower(), b.fileName().toLower()) < 0; });
+    QVariantList items;
+    for (const auto &entry : std::as_const(entries))
+    {
+        if (items.size() >= 2000)
+            break;
+        items << QVariantMap{{"name", entry.fileName()}, {"path", entry.absoluteFilePath()}, {"folder", entry.isDir()}};
+    }
+    return items;
+}
+QVariantMap NativeManager::itemPlace(const QString &path) const
+{
+    const QFileInfo item(path);
+    // The disk is the drive it is on (a folder in a mounted-drives folder), else the home folder's disk.
+    QString top = m_workspace, disk = FinderPlaces::diskName(m_profile);
+    const auto absolute = QDir::cleanPath(item.absoluteFilePath());
+    for (const auto &drives : std::as_const(FinderPlaces::volumes))
+    {
+        const auto base = QDir::cleanPath(drives) + '/';
+        if (absolute.startsWith(base) && absolute.size() > base.size())
+        {
+            disk = absolute.mid(base.size()).section('/', 0, 0);
+            top = base + disk;
+        }
+    }
+    QVariantList folders;
+    for (auto folder = item.isDir() ? QDir(absolute) : QFileInfo(absolute).dir(); folders.size() < 64;
+         folder = QFileInfo(folder.absolutePath()).dir())
+    {
+        const auto at = QDir::cleanPath(folder.absolutePath());
+        const bool reachedTop = at == QDir::cleanPath(top);
+        folders << QVariantMap{{"name", reachedTop || folder.isRoot() ? disk : folder.dirName()}, {"path", at}};
+        if (reachedTop || folder.isRoot() || !at.startsWith(QDir::cleanPath(top)))
+            break;
+    }
+    return {{"name", item.fileName()}, {"disk", disk}, {"exists", item.exists()}, {"folders", folders}};
 }
 void NativeManager::noticeQtVersion()
 {

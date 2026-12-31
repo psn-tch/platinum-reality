@@ -10,7 +10,7 @@
 #include <QSaveFile>
 #include <QTimeZone>
 
-const QStringList Locations::settingKeys{"network", "sound", "timezone", "extensions"};
+const QStringList Locations::settingKeys{"network", "autoopen", "sound", "timezone", "extensions"};
 
 Locations::Locations(QString profile, QDBusConnection system, QObject *parent)
     : QObject(parent), m_profile(std::move(profile)), m_system(std::move(system))
