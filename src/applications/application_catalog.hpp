@@ -42,6 +42,9 @@ class ApplicationCatalog final : public QAbstractListModel
     // cannot provide actions, and these entries never handle documents.
     QString builtInAction(const QString &id) const;
     QString preferredApplication(const QString &document) const;
+    // The web browser: the desktop's default for https links (mimeapps.list), else the first
+    // application that opens them; "" without one.
+    QString webBrowser() const;
     bool rememberApplication(const QString &id, const QString &document, QString &error);
     QVariantList fileTypes() const;
     // The applications that say they open this kind of document: [{id, name, icon}], by name.

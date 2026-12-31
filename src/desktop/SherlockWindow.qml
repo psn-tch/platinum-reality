@@ -4,9 +4,10 @@ import QtQuick.Controls
 // Sherlock 2, laid out as 9.2.2's (captured in the reference VM, 2026-11-15): the channel strip, the
 // search field and its magnifying-glass button, File Names / Contents / Custom, the list of disks to
 // search (On, Name, Index Status), which becomes the list of items found (Name, Kind, Date Modified,
-// Size), and the lower pane: "Items Found" or where the chosen item is, from its disk down. Only the
-// Files channel exists here; the Internet ones (and Custom searches) are not offered. The search is
-// FileSearch's. Double-click (or Return) opens an item, as from the Finder.
+// Size), and the lower pane: "Items Found" or where the chosen item is, from its disk down. The Files
+// channel searches here (FileSearch); the Internet channel (File ▸ Search Internet…) sends the words to
+// the web browser's DuckDuckGo, as 9.2.2's sent them to its search sites. Custom searches are not offered.
+// Double-click (or Return) opens an item, as from the Finder.
 DesktopWindow {
     id: sherlock
     objectName: "sherlock-window"
@@ -16,6 +17,8 @@ DesktopWindow {
     minimumSize: Qt.size(430, 400)
     required property var search
     property bool searchContents: false
+    // "files" or "internet".
+    property string channel: "files"
     property bool searched: false
     property int selectedIndex: -1
     readonly property var results: search ? search.results : []
@@ -23,14 +26,25 @@ DesktopWindow {
     readonly property color highlight: typeof manager !== "undefined" && manager ? manager.appearance.highlightColor : "#ccccff"
     onRaised: { field.forceActiveFocus(); if (search) search.refreshVolumes() }
     function find() {
-        if (!search || field.text.trim() === "") return
+        if (field.text.trim() === "") return
+        if (channel === "internet") {
+            if (typeof manager !== "undefined" && manager) manager.searchInternet(field.text)
+            return
+        }
+        if (!search) return
         selectedIndex = -1
         searched = true
         search.search(field.text, searchContents)
     }
     // Find ▸ Find Files (Command-F) or Find by Content (Command-G): that kind of search, typing in the field.
     function findBy(byContents) {
+        channel = "files"
         if (searchContents !== byContents) { searchContents = byContents; clearResults() }
+        open(); field.forceActiveFocus(); field.selectAll()
+    }
+    // File ▸ Search Internet… (Command-H): the Internet channel, typing in the field.
+    function searchInternet() {
+        if (channel !== "internet") { channel = "internet"; clearResults() }
         open(); field.forceActiveFocus(); field.selectAll()
     }
     // Back to the list of disks, as 9.2.2 does when the search text is changed.
@@ -85,15 +99,33 @@ DesktopWindow {
                     Repeater {
                         model: 18
                         delegate: Rectangle {
+                            id: channelButton
                             required property int index
+                            readonly property string name: index === 0 ? "files" : index === 1 ? "internet" : ""
+                            readonly property bool current: name !== "" && name === sherlock.channel
+                            objectName: name ? "sherlock-channel-" + name : ""
                             width: Math.max(10, Math.floor((channels.width - 8 - 16) / 9)); height: 42
-                            color: index === 0 ? "#9cc" : "#d8d8d8"
-                            border.color: index === 0 ? "#333" : "#bbb"
+                            color: current ? "#9cc" : name ? "#c8d8d8" : "#d8d8d8"
+                            border.color: current ? "#333" : name ? "#777" : "#bbb"
                             Rectangle { anchors.fill: parent; anchors.margins: 1; color: "transparent"; border.color: "white"; opacity: 0.6 }
                             StripGlyph {
-                                objectName: "sherlock-channel-files"
-                                visible: parent.index === 0
+                                visible: channelButton.index === 0
                                 anchors.centerIn: parent; width: 32; height: 32; kind: "finder"
+                            }
+                            // The Internet channel's globe.
+                            Rectangle {
+                                visible: channelButton.index === 1
+                                anchors.centerIn: parent; width: 28; height: 28; radius: 14
+                                color: "#6ad"; border.color: "#235"; border.width: 2
+                                Rectangle { anchors.centerIn: parent; width: 12; height: parent.height - 4; radius: 6; color: "transparent"; border.color: "#235" }
+                                Rectangle { anchors.centerIn: parent; width: parent.width - 4; height: 2; color: "#235" }
+                                Rectangle { x: 4; y: 7; width: parent.width - 8; height: 1; color: "#235" }
+                                Rectangle { x: 4; y: parent.height - 8; width: parent.width - 8; height: 1; color: "#235" }
+                            }
+                            MouseArea {
+                                anchors.fill: parent; enabled: channelButton.name !== ""
+                                onClicked: { if (sherlock.channel !== channelButton.name) { sherlock.channel = channelButton.name; sherlock.clearResults() }
+                                             field.forceActiveFocus() }
                             }
                         }
                     }
@@ -126,6 +158,7 @@ DesktopWindow {
             }
             Row {
                 spacing: 14
+                visible: sherlock.channel === "files"
                 PlatinumRadioButton { objectName: "sherlock-file-names"; text: "File Names"; checked: !sherlock.searchContents
                                       onClicked: { sherlock.searchContents = false; sherlock.clearResults() } }
                 PlatinumRadioButton { objectName: "sherlock-contents"; text: "Contents"; checked: sherlock.searchContents
@@ -142,10 +175,17 @@ DesktopWindow {
             x: 10; y: top.y + top.height + 8; width: parent.width - 20
             height: Math.max(110, (parent.height - y - 8) * 0.55)
             color: "white"; border.color: "#555"
+            Text {
+                objectName: "sherlock-internet-note"
+                visible: sherlock.channel === "internet"
+                anchors.fill: parent; anchors.margins: 12; wrapMode: Text.WordWrap; textFormat: Text.PlainText; font.pixelSize: 12
+                text: "Type the words to search for, then click the magnifying glass. The results open in your web " +
+                      "browser, from DuckDuckGo, which doesn't keep a history of your searches."
+            }
             // Disks: On, Name, Index Status.
             Item {
                 anchors.fill: parent; anchors.margins: 1
-                visible: !sherlock.searched
+                visible: !sherlock.searched && sherlock.channel === "files"
                 Row {
                     id: diskHeading
                     Heading { width: 34; text: "On" }

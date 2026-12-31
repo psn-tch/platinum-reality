@@ -534,6 +534,47 @@ class ApplicationTests : public QObject
         catalog.setQuery("");
         QCOMPARE(names().mid(0, 3), QStringList({"Among Us", "Balatro", "Big Steam Picture"}));
     }
+    void theWebBrowserGetsWebAddressesAndFileProgramsDoNot()
+    {
+        // File ▸ Search Internet…: the browser that opens https links takes the address as it is;
+        // a program that takes only file paths can't be handed one.
+        QTemporaryDir root;
+        const auto directory = root.filePath("apps");
+        QVERIFY(write(directory + "/browser.desktop",
+                      entry("/usr/bin/true %u", "Name=Browser\nMimeType=text/html;x-scheme-handler/https;\n")));
+        QVERIFY(write(directory + "/viewer.desktop",
+                      entry("/usr/bin/true %f", "Name=Viewer\nMimeType=x-scheme-handler/https;\n")));
+        ApplicationCatalog catalog({directory}, root.path(), root.path(), QCoreApplication::applicationDirPath());
+        catalog.refresh();
+        QTRY_VERIFY(catalog.ready());
+        QCOMPARE(catalog.webBrowser(), QString("browser.desktop"));
+        const auto address = QString("https://duckduckgo.com/?q=c%2B%2B%20%26%20rust");
+        auto plan = catalog.launchPlan("browser.desktop", {address}, QProcessEnvironment::systemEnvironment());
+        QVERIFY2(plan, qPrintable(plan.error));
+        QCOMPARE(plan.arguments, QStringList{address});
+        plan = catalog.launchPlan("viewer.desktop", {address}, QProcessEnvironment::systemEnvironment());
+        QVERIFY(!plan);
+        // A file still goes to %u as a file: URL, and anything not https stays a file path.
+        const auto document = root.filePath("page.html");
+        QVERIFY(write(document, "<p>hi</p>"));
+        plan = catalog.launchPlan("browser.desktop", {document}, QProcessEnvironment::systemEnvironment());
+        QCOMPARE(plan.arguments, QStringList{QUrl::fromLocalFile(document).toString(QUrl::FullyEncoded)});
+        plan = catalog.launchPlan("browser.desktop", {"javascript:alert(1)"}, QProcessEnvironment::systemEnvironment());
+        QVERIFY(plan.arguments.first().startsWith("file:")); // a file link, never script
+        // mimeapps.list's default wins over the first one found.
+        QVERIFY(write(directory + "/other.desktop",
+                      entry("/usr/bin/true %U", "Name=Another Browser\nMimeType=x-scheme-handler/https;\n")));
+        const auto config = root.filePath("config");
+        QVERIFY(write(config + "/mimeapps.list", "[Added Associations]\nx-scheme-handler/https=browser.desktop;\n"
+                                                 "[Default Applications]\nx-scheme-handler/https=missing.desktop;other.desktop;\n"));
+        const auto previous = qgetenv("XDG_CONFIG_HOME");
+        qputenv("XDG_CONFIG_HOME", config.toUtf8());
+        const auto restore = qScopeGuard([&] { qputenv("XDG_CONFIG_HOME", previous); });
+        ApplicationCatalog later({directory}, root.path(), root.path(), QCoreApplication::applicationDirPath());
+        later.refresh();
+        QTRY_VERIFY(later.ready());
+        QCOMPARE(later.webBrowser(), QString("other.desktop"));
+    }
     void bluetoothIsSearchableButNeverADocumentHandler()
     {
         QTemporaryDir root;

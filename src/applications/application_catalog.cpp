@@ -299,6 +299,43 @@ QString ApplicationCatalog::builtInAction(const QString &id) const
     const auto *entry = find(id);
     return entry && !entry->hidden && entry->showHere ? panelAction(*entry) : QString();
 }
+QString ApplicationCatalog::webBrowser() const
+{
+    const auto usable = [this](const QString &id)
+    {
+        const auto *entry = find(id);
+        return entry && (entry->documentCode == 'u' || entry->documentCode == 'U') && entry->unavailable.isEmpty() &&
+               entry->mimeTypes.contains("x-scheme-handler/https");
+    };
+    // XDG's order: the user's config folder, then the system's.
+    const auto home = qEnvironmentVariable("XDG_CONFIG_HOME");
+    QStringList folders{home.startsWith('/') ? home : QDir::homePath() + "/.config"};
+    const auto system = qEnvironmentVariable("XDG_CONFIG_DIRS", "/etc/xdg");
+    for (const auto &folder : system.split(':', Qt::SkipEmptyParts))
+        if (folder.startsWith('/'))
+            folders.append(folder);
+    for (const auto &folder : folders)
+    {
+        QFile list(folder + "/mimeapps.list");
+        if (!list.open(QIODevice::ReadOnly | QIODevice::Text) || list.size() > 256 * 1024)
+            continue;
+        bool defaults = false;
+        while (!list.atEnd())
+        {
+            const auto line = QString::fromUtf8(list.readLine()).trimmed();
+            if (line.startsWith('['))
+                defaults = line == "[Default Applications]";
+            else if (defaults && line.startsWith("x-scheme-handler/https="))
+                for (const auto &id : line.mid(line.indexOf('=') + 1).split(';', Qt::SkipEmptyParts))
+                    if (usable(id.trimmed()))
+                        return id.trimmed();
+        }
+    }
+    for (const auto &entry : m_entries)
+        if (usable(entry.id))
+            return entry.id;
+    return {};
+}
 QString ApplicationCatalog::preferredApplication(const QString &path) const
 {
     // A workspace desktop entry is a document, never an executable shortcut.

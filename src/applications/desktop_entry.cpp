@@ -1,3 +1,4 @@
+#include <algorithm>
 #include "desktop_entry.hpp"
 #include <QCryptographicHash>
 #include <QDir>
@@ -220,6 +221,21 @@ LaunchPlan planLaunch(const DesktopEntry &entry, const QStringList &documents,
         plan.error = "This application does not accept documents.";
     else if (documents.size() > 1 && (checked.documentCode == 'f' || checked.documentCode == 'u'))
         plan.error = "This application accepts one document at a time.";
+    // A web address (File ▸ Search Internet… for the browser) goes as it is to an application that
+    // takes URLs; one that takes only file paths can't be given one.
+    const auto webAddress = [](const QString &document)
+    {
+        const QUrl url(document, QUrl::StrictMode);
+        return url.isValid() && url.scheme() == "https" && !url.host().isEmpty();
+    };
+    const auto asUrl = [&](const QString &document)
+    {
+        return webAddress(document) ? QUrl(document, QUrl::StrictMode).toString(QUrl::FullyEncoded)
+                                    : QUrl::fromLocalFile(document).toString(QUrl::FullyEncoded);
+    };
+    if (plan.error.isEmpty() && (checked.documentCode == 'f' || checked.documentCode == 'F') &&
+        std::any_of(documents.cbegin(), documents.cend(), webAddress))
+        plan.error = "This application opens files, not web addresses.";
     if (!plan.error.isEmpty())
         return plan;
     QStringList expanded;
@@ -228,7 +244,7 @@ LaunchPlan planLaunch(const DesktopEntry &entry, const QStringList &documents,
         if (token == "%F" || token == "%U")
         {
             for (const auto &path : documents)
-                expanded.push_back(token == "%F" ? path : QUrl::fromLocalFile(path).toString(QUrl::FullyEncoded));
+                expanded.push_back(token == "%F" ? path : asUrl(path));
             continue;
         }
         if (token == "%i")
@@ -252,7 +268,7 @@ LaunchPlan planLaunch(const DesktopEntry &entry, const QStringList &documents,
             else if (c == 'c') arg += entry.name;
             else if (c == 'k') arg += entry.filename;
             else if (c == 'f' && !documents.isEmpty()) arg += documents.first();
-            else if (c == 'u' && !documents.isEmpty()) arg += QUrl::fromLocalFile(documents.first()).toString(QUrl::FullyEncoded);
+            else if (c == 'u' && !documents.isEmpty()) arg += asUrl(documents.first());
         }
         if (!arg.isEmpty() || token.isEmpty())
             expanded.push_back(arg);

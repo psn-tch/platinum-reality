@@ -1068,6 +1068,40 @@ void NativeManager::drainDocumentRequests()
                            drainDocumentRequests();
                        });
 }
+bool NativeManager::hasWebBrowser() const
+{
+    return !m_catalog->webBrowser().isEmpty();
+}
+bool NativeManager::searchInternet(const QString &words)
+{
+    const auto text = words.simplified();
+    if (text.isEmpty() || text.size() > 1024 || shellModal())
+        return false;
+    const auto browser = m_catalog->webBrowser();
+    if (browser.isEmpty())
+    {
+        emit errorOccurred("There is no web browser to search with. Install one with the App Store.");
+        return false;
+    }
+    // Every character but letters, digits and -._~ is percent-encoded, "+" and "&" too.
+    const QUrl address("https://duckduckgo.com/?q=" + QString::fromLatin1(QUrl::toPercentEncoding(text)), QUrl::StrictMode);
+    const auto environment = nativeApplicationEnvironment(
+        QProcessEnvironment::systemEnvironment(),
+        m_compositor ? QString::fromUtf8(m_compositor->socketName()) : QString(), m_profile,
+        QCoreApplication::applicationDirPath() + "/plugins");
+    auto plan = m_catalog->launchPlan(browser, {address.toString(QUrl::FullyEncoded)}, environment);
+    QString appearanceError;
+    if (!plan || !adaptKnownEmulatorLaunch(plan, appearanceError) ||
+        (!m_normalApplicationSettings && !prepareStyledApplication(plan, m_profile, appearanceError)))
+    {
+        emit errorOccurred(plan ? appearanceError : plan.error);
+        return false;
+    }
+    if (!launch(plan.program, plan.arguments, plan.workingDirectory, plan.existingApplicationSettings))
+        return false;
+    rememberRecentApplication(browser);
+    return true;
+}
 void NativeManager::launchApplication(QString id, QString document, bool remember)
 {
     if (shellModal())

@@ -11,11 +11,11 @@ ShellDialog {
     required property var printing
     property string paper: "US Letter"
     property string orientation: "portrait"
-    property int scale: 100
+    property int pageScale: 100
     standardButtons: Dialog.Ok | Dialog.Cancel
     function edit() {
-        paper = printing.paper; orientation = printing.orientation; scale = printing.scale
-        scaleField.text = String(scale)
+        paper = printing.paper; orientation = printing.orientation; pageScale = printing.scale
+        scaleField.text = String(pageScale)
         open()
     }
     contentItem: Grid {
@@ -50,10 +50,10 @@ ShellDialog {
                 width: 52; font.pixelSize: 12; color: "black"; selectByMouse: true
                 validator: IntValidator { bottom: 25; top: 400 }
                 background: FieldBackground {}
-                onTextEdited: if (acceptableInput) dialog.scale = parseInt(text)
+                onTextEdited: if (acceptableInput) dialog.pageScale = parseInt(text)
             }
             Text { text: "%"; textFormat: Text.PlainText; font.pixelSize: 12; anchors.verticalCenter: parent.verticalCenter }
         }
     }
-    onAccepted: printing.setPageSetup(paper, orientation, scale)
+    onAccepted: printing.setPageSetup(paper, orientation, pageScale)
 }

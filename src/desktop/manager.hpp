@@ -470,6 +470,10 @@ class NativeManager final : public QAbstractListModel
     QObject *clipboard() const { return m_clipboard; }
     bool readableDocument(const QString &path) const;
     Q_INVOKABLE void requestOpenDocument(QString path, bool chooseApplication = false);
+    // File ▸ Search Internet…: the words searched for in the web browser (DuckDuckGo, which keeps
+    // no search history). False without a browser.
+    Q_INVOKABLE bool searchInternet(const QString &words);
+    Q_INVOKABLE bool hasWebBrowser() const;
     Q_INVOKABLE void launchApplication(QString id, QString document = {}, bool remember = false);
     bool desktopActive() const
     {

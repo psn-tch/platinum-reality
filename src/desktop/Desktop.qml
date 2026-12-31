@@ -409,6 +409,7 @@ Rectangle {
         else if(action==="launcher-items")manager.launchFinder(manager.launcherFolder())
         else if(action==="system-profiler")systemProfilerWindow.open()
         else if(action==="sherlock-files")sherlockWindow.findBy(false)
+        else if(action==="search-internet")sherlockWindow.searchInternet()
         else if(action==="sherlock-contents")sherlockWindow.findBy(true)
         else if(action==="key-caps")keyCapsWindow.open()
         else if(action==="sticky-new")newStickyNote()
@@ -856,7 +857,7 @@ Rectangle {
             {text:"Encrypt",command:"file.encrypt",action:"encrypt",name:"file-encrypt",enabled:false},
             {separator:true,action:"separator"},
             {text:"Find…",command:"file.find",action:"sherlock",name:"file-find"},
-            {text:"Search Internet…",command:"file.search-internet",action:"search-internet",name:"file-search-internet",enabled:false},
+            {text:"Search Internet…",command:"file.search-internet",action:"search-internet",name:"file-search-internet"},
             {text:"Show Original",command:"file.show-original",action:"show-original",name:"file-show-original",enabled:desktopFiles.selectedAliasTarget!==""},
             {separator:true,action:"separator"},
             {text:"Page Setup…",command:"file.page-setup",action:"page-setup",name:"file-page-setup",enabled:printing},
