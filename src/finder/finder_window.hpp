@@ -136,6 +136,10 @@ class FinderWindow final : public QMainWindow
     class QListWidget *m_places = nullptr;
     class QToolButton *m_backButton = nullptr, *m_forwardButton = nullptr, *m_upButton = nullptr;
     QString m_root, m_profile, m_directory, m_stateKey;
+    // The menu commands' keys (MenuShortcuts, shared with the desktop: Keyboard ▸ Menu Shortcuts…).
+    class MenuShortcuts *m_shortcuts = nullptr;
+    // Asks the desktop (DesktopDocumentService) to do one of the Finder's commands it performs.
+    void askDesktop(const QString &method, const QVariantList &arguments);
     FileOperations m_operations;
     QFileSystemModel *m_model;
     FolderIcons *m_icons;

@@ -22,6 +22,11 @@ class DesktopDocumentService final : public QObject, protected QDBusContext
     bool IsPopUpWindow(uint surfaceId);
     // The Finder's File ▸ Find… (Command-F): Sherlock, as in 9.2.2.
     bool OpenSherlock();
+    // The Finder's commands the desktop performs: "search-internet", "page-setup" or "help".
+    bool FinderCommand(QString command);
+    // File ▸ Print (readable documents in the workspace) and Print Window… (a Finder list as JSON rows).
+    bool PrintFiles(QStringList paths);
+    bool PrintListing(QString title, QString summary, QString rows);
 
   private:
     uint ownedPeerPid(const QString &binary) const;

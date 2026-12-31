@@ -1,5 +1,6 @@
 #include <QPlainTextEdit>
 #include <QClipboard>
+#include "finder/menu_shortcuts.hpp"
 #include "appearance/interface_font.hpp"
 #include "editor/editor_window.hpp"
 #include "finder/file_drag.hpp"
@@ -663,8 +664,8 @@ class GuiTests : public QObject
             return texts;
         };
         const auto onFile = menuFor("Note.txt");
-        for (const auto &command : {"Open", "Cut", "Copy", "Copy Path", "Get Info…", "Rename…", "Duplicate",
-                                    "Make Alias", "Move to Trash"})
+        for (const auto &command : {"Open", "Cut", "Copy", "Copy Path", "Get Info", "Rename…", "Duplicate",
+                                    "Make Alias", "Move To Trash"})
             QVERIFY2(onFile.contains(command), qPrintable(onFile.join(", ")));
         QVERIFY(!onFile.contains("Paste Into Folder") && !onFile.contains("Open in Terminal"));
         const auto onFolder = menuFor("Folder");
@@ -764,16 +765,18 @@ class GuiTests : public QObject
             return result;
         };
         {
-            // A Finder on its own cannot end anyone's session.
+            // A Finder on its own cannot end anyone's session. Eject, Burn CD and Erase Disk are there,
+            // as in 9.2.2's Special menu.
             FinderWindow alone(root.path(), profile.path(), root.path());
-            QCOMPARE(names(&alone), QStringList({"emptyTrash"}));
+            QCOMPARE(names(&alone), QStringList({"emptyTrash", "-", "eject", "burnCd", "eraseDisk"}));
         }
         qputenv("FRANKENSTEIN_ISOLATED", "1");
         const auto restore = qScopeGuard([] { qunsetenv("FRANKENSTEIN_ISOLATED"); });
         FinderWindow window(root.path(), profile.path(), root.path());
-        QCOMPARE(names(&window), QStringList({"emptyTrash", "-", "logOut"}));
+        QCOMPARE(names(&window), QStringList({"emptyTrash", "-", "eject", "burnCd", "eraseDisk", "-", "logOut"}));
         window.setPowerAvailable(true);
-        QCOMPARE(names(&window), QStringList({"emptyTrash", "-", "sleep", "restart", "shutDown", "-", "logOut"}));
+        QCOMPARE(names(&window), QStringList({"emptyTrash", "-", "eject", "burnCd", "eraseDisk", "-", "sleep", "restart",
+                                              "shutDown", "-", "logOut"}));
         QSignalSpy requests(&window, &FinderWindow::sessionRequested);
         for (const auto *name : {"sleep", "restart", "shutDown", "logOut"})
             window.findChild<QAction *>(name)->trigger();
@@ -782,6 +785,34 @@ class GuiTests : public QObject
         for (const auto &request : requests)
             commands << request.at(0).toString();
         QCOMPARE(commands, QStringList({"sleep", "restart", "shut-down", "log-out"}));
+    }
+    void finderMenusFollow922AndTheDesktopsKeys()
+    {
+        // The Finder window's menus in the 9.2.2 Finder's order and names, its keys from the shortcut
+        // table the desktop shares: a key changed in Keyboard ▸ Menu Shortcuts… reaches an open window.
+        QTemporaryDir root, profile;
+        FinderWindow window(root.path(), profile.path(), root.path());
+        const auto items = [&](const QString &title)
+        {
+            QStringList result;
+            for (auto *menu : window.menuBar()->findChildren<QMenu *>())
+                if (menu->title() == title && menu->parent() == window.menuBar())
+                    for (auto *item : menu->actions())
+                        result << (item->isSeparator() ? QString("-") : item->text());
+            return result;
+        };
+        QCOMPARE(items("File").mid(0, 20), (QStringList{"New Folder", "Open", "Print", "Move To Trash", "Close Window", "-",
+                                                         "Get Info", "Label", "Duplicate", "Make Alias", "Add To Favorites",
+                                                         "Put Away", "Encrypt", "-", "Find…", "Search Internet…",
+                                                         "Show Original", "-", "Page Setup…", "Print Window…"}));
+        QCOMPARE(items("Help"), (QStringList{"Help Center", "Show Balloons", "-", "Mac Help", "-", "About Finder…"}));
+        auto *newFolder = window.findChild<QAction *>("newFolder");
+        QVERIFY(newFolder);
+        QCOMPARE(newFolder->shortcuts().first(), QKeySequence("Meta+N"));
+        QCOMPARE(window.findChild<QAction *>("trash")->shortcuts().last(), QKeySequence(Qt::Key_Delete));
+        MenuShortcuts desktop(profile.path());
+        QVERIFY(desktop.set("file.new-folder", "Meta+Shift+N"));
+        QTRY_COMPARE(newFolder->shortcuts().first(), QKeySequence("Meta+Shift+N"));
     }
     void finderIconsShowPictureThumbnails()
     {

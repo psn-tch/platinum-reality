@@ -387,6 +387,7 @@ class NativeManager final : public QAbstractListModel
     // App identity, not a translated display name. Empty means use the independent glyph.
     Q_INVOKABLE QUrl applicationIcon(QString identity, int size = 16) const;
     Q_INVOKABLE void refreshApplicationIcons();
+    QString profileDirectory() const { return m_profile; }
     QString workspace() const
     {
         return m_workspace;

@@ -1,4 +1,9 @@
 #include "finder_window.hpp"
+#include "menu_shortcuts.hpp"
+#include <QJsonArray>
+#include <QMimeDatabase>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include "favorites.hpp"
 #include <QStandardPaths>
 #include <QLocale>
@@ -738,14 +743,20 @@ FinderWindow::FinderWindow(QString root, QString profile, QString directory, QWi
                    emit openDocument(paths.first(), true);
            });
     file->addSeparator();
+    // Get Info ▸, as 9.2.2's: General Information (its Info window); no file sharing or application memory here.
+    auto *info = file->addMenu("Get Info");
+    info->setObjectName("getInfoSubmenu");
+    info->menuAction()->setObjectName("getInfoMenu");
     action(
-        file, "Get Info…", "getInfo", QKeySequence(Qt::CTRL | Qt::Key_I),
+        info, "General Information", "getInfo", QKeySequence(Qt::CTRL | Qt::Key_I),
         [this]
         {
             const auto paths = selectedPaths();
             if (paths.size() == 1)
                 showInfo(paths.first());
         });
+    action(info, "Sharing…", "sharing", {}, [] {})->setEnabled(false);
+    action(info, "Memory", "memory", {}, [] {})->setEnabled(false);
     // Label ▸ None and the seven colours, each with its swatch (Mac OS 9's File ▸ Label).
     auto *labels = file->addMenu("Label");
     labels->setObjectName("labelMenu");
@@ -883,7 +894,7 @@ FinderWindow::FinderWindow(QString root, QString profile, QString directory, QWi
                }
            });
     file->addSeparator();
-    auto *trashAction = action(file, "Move to Trash", "trash", QKeySequence(Qt::CTRL | Qt::Key_Backspace),
+    auto *trashAction = action(file, "Move To Trash", "trash", QKeySequence(Qt::CTRL | Qt::Key_Backspace),
            [this]
            {
                auto p = selectedPaths();
@@ -1132,14 +1143,166 @@ FinderWindow::FinderWindow(QString root, QString profile, QString directory, QWi
         setPowerAvailable(false);
     }
     auto *help = menuBar()->addMenu("Help");
+    // 9.2.2's Help menu; the desktop shows its Help Center. About Finder is this Finder's own.
+    action(help, "Help Center", "helpCenter", {}, [this] { askDesktop("FinderCommand", {"help"}); });
+    action(help, "Show Balloons", "showBalloons", {}, [] {})->setEnabled(false);
+    action(help, "Mac Help", "macHelp", QKeySequence(Qt::CTRL | Qt::Key_Question), [this] { askDesktop("FinderCommand", {"help"}); });
     action(help, "About Finder…", "about", {},
            [this]
            {
                QMessageBox::about(
                    this, "Finder",
-                   "Platinum Dreams\nA native Linux spatial file manager.\n\nHistorical "
-                   "behavior is being qualified against Mac OS 9.2.2.");
+                   "Platinum Reality\nA native Linux spatial file manager, after the Mac OS 9.2.2 Finder.");
            });
+    // The 9.2.2 Finder's commands this window didn't have yet: printing, the Internet and aliases go
+    // through the desktop, which has the printer and the browser; the rest are shown as 9.2.2 shows a
+    // command that can't be chosen.
+    action(file, "Print", "print", QKeySequence(Qt::CTRL | Qt::Key_P),
+           [this]
+           {
+               QStringList files;
+               for (const auto &path : selectedPaths())
+                   if (m_operations.readableFile(path))
+                       files << path;
+               if (!files.isEmpty())
+                   askDesktop("PrintFiles", {files});
+           });
+    action(file, "Encrypt", "encrypt", {}, [] {})->setEnabled(false);
+    action(file, "Search Internet…", "searchInternet", QKeySequence(Qt::CTRL | Qt::Key_H),
+           [this] { askDesktop("FinderCommand", {"search-internet"}); });
+    action(file, "Show Original", "showOriginal", QKeySequence(Qt::CTRL | Qt::Key_R),
+           [this]
+           {
+               const auto paths = selectedPaths();
+               if (paths.size() != 1 || !QFileInfo(paths.first()).isSymLink())
+                   return;
+               const QFileInfo original(QFileInfo(paths.first()).symLinkTarget());
+               if (!original.exists())
+                   return;
+               if (original.absolutePath() != QFileInfo(m_directory).absoluteFilePath())
+               {
+                   emit openFolder(original.absolutePath());
+                   return;
+               }
+               const auto index = m_model->index(original.absoluteFilePath());
+               for (auto *view : {static_cast<QAbstractItemView *>(m_icons), static_cast<QAbstractItemView *>(m_list)})
+                   view->selectionModel()->select(index, QItemSelectionModel::ClearAndSelect | QItemSelectionModel::Rows);
+           });
+    action(file, "Page Setup…", "pageSetup", {}, [this] { askDesktop("FinderCommand", {"page-setup"}); });
+    // Print Window…: this folder as a Finder list (name, date modified, size, kind), as 9.2.2 prints one.
+    action(file, "Print Window…", "printWindow", {},
+           [this]
+           {
+               QJsonArray rows;
+               const QMimeDatabase types;
+               const auto entries = QDir(m_directory).entryInfoList(
+                   QDir::AllEntries | QDir::NoDotAndDotDot | (m_model->filter() & QDir::Hidden), QDir::Name | QDir::IgnoreCase);
+               for (const auto &entry : entries.mid(0, 10000))
+                   rows.append(QJsonObject{
+                       {"name", entry.fileName()},
+                       {"modified", QLocale().toString(entry.lastModified(), QLocale::ShortFormat)},
+                       {"size", entry.isDir() ? QString("--")
+                                : entry.size() < 1024 ? QString("%1 bytes").arg(entry.size())
+                                                      : QLocale().formattedDataSize(entry.size(), 1, QLocale::DataSizeTraditionalFormat)},
+                       {"kind", entry.isSymLink() ? QString("Alias") : entry.isDir() ? QString("Folder") : types.mimeTypeForFile(entry).comment()}});
+               const auto summary = QString("%1 %2").arg(entries.size()).arg(entries.size() == 1 ? "item" : "items");
+               askDesktop("PrintListing", {windowTitle(), summary, QString::fromUtf8(QJsonDocument(rows).toJson(QJsonDocument::Compact))});
+           });
+    action(edit, "Preferences…", "preferences", {}, [] {})->setEnabled(false);
+    action(view, "as Buttons", "buttons", {}, [] {})->setEnabled(false);
+    auto *arrange = view->addMenu("Arrange");
+    arrange->menuAction()->setObjectName("arrangeMenu");
+    arrange->menuAction()->setEnabled(false);
+    action(view, "Reset Column Positions", "resetColumns", {}, [] {})->setEnabled(false);
+    action(view, "View Options…", "viewOptions", QKeySequence(Qt::CTRL | Qt::Key_J), [] {})->setEnabled(false);
+    action(special, "Eject", "eject", QKeySequence(Qt::CTRL | Qt::Key_E), [] {})->setEnabled(false);
+    action(special, "Burn CD…", "burnCd", {}, [] {})->setEnabled(false);
+    action(special, "Erase Disk…", "eraseDisk", {}, [] {})->setEnabled(false);
+    // The menus in the 9.2.2 Finder's order and names (Lily Hewitt's 9.2.2 VM, 2026-12-31); this Finder's
+    // own commands follow after a line (Lily Hewitt: keep them). "-" is a line.
+    const auto layOut = [](QMenu *menu, const QStringList &order)
+    {
+        auto all = menu->actions();
+        for (auto *a : all)
+            menu->removeAction(a);
+        for (const auto &name : order)
+        {
+            if (name == "-")
+            {
+                menu->addSeparator();
+                continue;
+            }
+            for (auto *a : all)
+                if (a->objectName() == name)
+                {
+                    menu->addAction(a);
+                    all.removeOne(a);
+                    break;
+                }
+        }
+        for (auto *a : all) // anything not named keeps its place at the end
+            if (!a->isSeparator())
+                menu->addAction(a);
+    };
+    layOut(file, {"newFolder", "open", "print", "trash", "closeWindow", "-", "getInfoMenu", "label", "duplicate", "makeAlias",
+                  "addToFavorites", "restore", "encrypt", "-", "find", "searchInternet", "showOriginal", "-", "pageSetup",
+                  "printWindow", "-", "openWith", "rename", "addToLauncher", "newFile", "openTerminal"});
+    layOut(edit, {"undo", "-", "cut", "copy", "paste", "clear", "selectAll", "showClipboard", "-", "preferences", "-", "copyPath"});
+    {
+        QStringList order{"icons", "buttons", "list"};
+        if (findChild<QAction *>("asWindow"))
+            order << "-" << "asWindow" << "asPopUpWindow";
+        order << "-" << "cleanUp" << "arrangeMenu" << "resetColumns" << "-" << "viewOptions" << "-" << "showHidden";
+        layOut(view, order);
+    }
+    {
+        QStringList order{"emptyTrash", "-", "eject", "burnCd", "eraseDisk"};
+        if (findChild<QAction *>("logOut"))
+            order << "-" << "sleep" << "restart" << "shutDown" << "-" << "logOut";
+        layOut(special, order);
+        // setPowerAvailable() hides Sleep, Restart and Shut Down with the line before them.
+        m_powerActions.clear();
+        if (findChild<QAction *>("logOut"))
+        {
+            const auto actions = special->actions();
+            const auto sleep = actions.indexOf(findChild<QAction *>("sleep"));
+            m_powerActions << actions.mid(sleep, 3) << actions.value(sleep + 3);
+            setPowerAvailable(false);
+        }
+    }
+    layOut(help, {"helpCenter", "showBalloons", "-", "macHelp", "-", "about"});
+    // Every key from the shortcut table, the user's or 9.2.2's; the window's extra keys stay.
+    m_shortcuts = new MenuShortcuts(m_profile, this);
+    const QList<std::pair<const char *, const char *>> commands{
+        {"newFolder", "file.new-folder"}, {"open", "file.open"}, {"print", "file.print"}, {"trash", "file.move-to-trash"},
+        {"closeWindow", "file.close-window"}, {"getInfo", "file.get-info"}, {"duplicate", "file.duplicate"},
+        {"makeAlias", "file.make-alias"}, {"addToFavorites", "file.add-to-favorites"}, {"restore", "file.put-away"},
+        {"encrypt", "file.encrypt"}, {"find", "file.find"}, {"searchInternet", "file.search-internet"},
+        {"showOriginal", "file.show-original"}, {"pageSetup", "file.page-setup"}, {"printWindow", "file.print-window"},
+        {"openWith", "file.open-with"}, {"rename", "file.rename"}, {"addToLauncher", "file.add-to-launcher"},
+        {"newFile", "file.new-text-file"}, {"openTerminal", "file.open-in-terminal"}, {"undo", "edit.undo"},
+        {"cut", "edit.cut"}, {"copy", "edit.copy"}, {"paste", "edit.paste"}, {"clear", "edit.clear"},
+        {"selectAll", "edit.select-all"}, {"showClipboard", "edit.show-clipboard"}, {"preferences", "edit.preferences"},
+        {"copyPath", "edit.copy-path"}, {"icons", "view.as-icons"}, {"buttons", "view.as-buttons"}, {"list", "view.as-list"},
+        {"cleanUp", "view.clean-up"}, {"viewOptions", "view.view-options"}, {"showHidden", "view.show-hidden"},
+        {"goHome", "go.home"}, {"back", "go.back"}, {"forward", "go.forward"}, {"goDesktop", "go.desktop"},
+        {"goToFolder", "go.to-folder"}, {"parent", "window.open-parent"}, {"openNewWindow", "window.open-new"},
+        {"emptyTrash", "special.empty-trash"}, {"eject", "special.eject"}, {"eraseDisk", "special.erase-disk"},
+        {"sleep", "special.sleep"}, {"restart", "special.restart"}, {"shutDown", "special.shut-down"},
+        {"logOut", "special.log-out"}, {"helpCenter", "help.help-center"}, {"showBalloons", "help.show-balloons"},
+        {"macHelp", "help.mac-help"}};
+    const QHash<QString, QList<QKeySequence>> extras{
+        {"open", {QKeySequence(Qt::Key_Return), QKeySequence(Qt::Key_Enter), QKeySequence(Qt::CTRL | Qt::Key_Down)}},
+        {"trash", {QKeySequence(Qt::Key_Delete)}},
+        {"back", {QKeySequence(Qt::ALT | Qt::Key_Left), QKeySequence(Qt::Key_Backspace)}},
+        {"forward", {QKeySequence(Qt::ALT | Qt::Key_Right)}},
+        {"parent", {QKeySequence(Qt::ALT | Qt::Key_Up)}}};
+    for (const auto &[name, id] : commands)
+        if (auto *a = findChild<QAction *>(name))
+        {
+            a->setProperty("platinumExtraShortcuts", QVariant::fromValue(extras.value(name)));
+            m_shortcuts->bind(a, id);
+        }
     for (auto *view :
          {static_cast<QAbstractItemView *>(m_icons), static_cast<QAbstractItemView *>(m_list)})
     {
@@ -1225,6 +1388,23 @@ void FinderWindow::updateActions()
     enable("trash", writable && !paths.isEmpty());
     enable("restore", trash && paths.size() == 1);
     enable("cleanUp", m_views->currentIndex() == 0);
+    enable("print", !paths.isEmpty() && std::all_of(paths.cbegin(), paths.cend(), [this](const QString &p) { return m_operations.readableFile(p); }));
+    enable("showOriginal", paths.size() == 1 && QFileInfo(paths.first()).isSymLink() &&
+                               QFileInfo(QFileInfo(paths.first()).symLinkTarget()).exists());
+    enable("addToFavorites", true);
+}
+void FinderWindow::askDesktop(const QString &method, const QVariantList &arguments)
+{
+    auto message = QDBusMessage::createMethodCall("org.frankenstein.Desktop", "/Desktop", "org.frankenstein.Desktop", method);
+    message.setArguments(arguments);
+    auto *watcher = new QDBusPendingCallWatcher(QDBusConnection::sessionBus().asyncCall(message, 2000), this);
+    connect(watcher, &QDBusPendingCallWatcher::finished, this, [this, watcher]
+    {
+        const QDBusPendingReply<bool> reply = *watcher;
+        watcher->deleteLater();
+        if (reply.isError() || !reply.value())
+            QMessageBox::information(this, "Finder", "The desktop couldn't do that just now.");
+    });
 }
 void FinderWindow::showInfo(const QString &path)
 {
@@ -1476,7 +1656,13 @@ void FinderWindow::showContextMenu(QAbstractItemView *view, QPoint point)
         }
         add("copyPath");
         menu->addSeparator();
-        add("getInfo");
+        // Get Info ▸, sharing the File menu's actions, as Label ▸ does.
+        if (auto *info = findChild<QMenu *>("getInfoSubmenu"))
+        {
+            auto *contextInfo = menu->addMenu(info->title());
+            contextInfo->setObjectName("finderContextInfo");
+            contextInfo->addActions(info->actions());
+        }
         if (auto *labels = findChild<QMenu *>("labelMenu"))
         {
             // Share real actions and checked-state updates, while keeping popup

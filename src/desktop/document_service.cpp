@@ -1,3 +1,7 @@
+#include <QJsonObject>
+#include <QJsonDocument>
+#include <QJsonArray>
+#include "print_service.hpp"
 #include "document_service.hpp"
 #include "finder/file_operations.hpp"
 #include "manager.hpp"
@@ -80,6 +84,43 @@ bool DesktopDocumentService::OpenSherlock()
         return false;
     QTimer::singleShot(0, m_manager, [manager = m_manager] { emit manager->controlPanelRequested("sherlock"); });
     return true;
+}
+bool DesktopDocumentService::FinderCommand(QString command)
+{
+    if (!ownedPeerPid("frankenstein-finder") || !QStringList{"search-internet", "page-setup", "help"}.contains(command))
+        return false;
+    QTimer::singleShot(0, m_manager, [manager = m_manager, command] { emit manager->controlPanelRequested(command); });
+    return true;
+}
+bool DesktopDocumentService::PrintFiles(QStringList paths)
+{
+    if (!ownedPeerPid("frankenstein-finder") || paths.isEmpty() || paths.size() > 64)
+        return false;
+    FileOperations operations(m_manager->workspace(), FinderPlaces::trashFor(m_manager->profileDirectory()), FinderPlaces::volumes);
+    for (const auto &path : paths)
+        if (!operations.readableFile(path))
+            return false;
+    auto *printing = qobject_cast<PrintService *>(m_manager->printing());
+    return printing && printing->printFiles(paths);
+}
+bool DesktopDocumentService::PrintListing(QString title, QString summary, QString rows)
+{
+    if (!ownedPeerPid("frankenstein-finder") || title.size() > 1024 || summary.size() > 1024 || rows.size() > 4 * 1024 * 1024)
+        return false;
+    const auto array = QJsonDocument::fromJson(rows.toUtf8()).array();
+    if (array.size() > 10000)
+        return false;
+    QVariantList list;
+    for (const auto &row : array)
+    {
+        const auto object = row.toObject();
+        list.append(QVariantMap{{"name", object.value("name").toString().left(1024)},
+                                {"modified", object.value("modified").toString().left(64)},
+                                {"size", object.value("size").toString().left(64)},
+                                {"kind", object.value("kind").toString().left(256)}});
+    }
+    auto *printing = qobject_cast<PrintService *>(m_manager->printing());
+    return printing && printing->printListing(title, summary, list);
 }
 bool DesktopDocumentService::PowerAvailable()
 {

@@ -53,6 +53,7 @@ constexpr Command commandTable[] = {
     {"view.clean-up", "View", "Clean Up", ""},
     {"view.view-options", "View", "View Options", "Meta+J"},
     {"view.show-hidden", "View", "Show Hidden Files", "Meta+Shift+."},
+    {"go.home", "Go", "Home Disk", "Meta+Shift+H"},
     {"go.back", "Go", "Back", "Meta+["},
     {"go.forward", "Go", "Forward", "Meta+]"},
     {"go.desktop", "Go", "Desktop", "Meta+Shift+D"},
