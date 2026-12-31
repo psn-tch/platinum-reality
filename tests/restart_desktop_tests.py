@@ -24,6 +24,13 @@ BUILD = Path(os.environ.get('FRANKENSTEIN_BUILD_DIR', PROJECT / 'build'))
 LAUNCHER = """#!/usr/bin/env python3
 import os, signal, subprocess, sys, time
 here = os.path.dirname(os.path.abspath(__file__))
+# As the real desktop's Startup Items, first thing: a once-per-login note in the supervisor's folder.
+control = os.environ.get('PLATINUM_SESSION_CONTROL')
+if control:
+    try:
+        open(os.path.join(os.path.dirname(control), 'startup-items-started'), 'x').close()
+    except FileExistsError:
+        pass
 with open(os.path.join(here, 'starts'), 'a') as starts:
     starts.write('%d %s %s\\n' % (os.getpid(), os.environ.get('PLATINUM_DESKTOP_RESTART', '-'),
                                    os.environ.get('PLATINUM_GAME_MODE', '-')))
@@ -194,7 +201,11 @@ class RestartDesktopTests(unittest.TestCase):
         self.assertIn('desktop: restart 1 requested', (stage / 'evidence/supervisor.txt').read_text())
         # Any other exit still ends the session.
         (stage / 'exit-code').write_text('0')
-        child.wait(30)  # (its own exit status also reports the stand-in's leftover runtime files)
+        # Log Out ends the session with 0 (SDDM reads a 1 as an authentication error and then never
+        # shows its login screen again), and the desktop's startup-items-started is cleaned up. The
+        # stand-ins' own folders (dconf, at-spi) keep this test's runtime folder from going.
+        self.assertEqual(child.wait(30), 0)
+        self.assertFalse((Path(self.read(state)['control']).parent / 'startup-items-started').exists())
         self.assertEqual(self.read(state).get('desktop_exit'), 0)
         self.assertTrue(self.read(state).get('finished'))
         self.assertEqual(len((stage / 'starts').read_text().splitlines()), 2)

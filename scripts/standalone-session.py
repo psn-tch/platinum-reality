@@ -2447,8 +2447,10 @@ def run(options):
             # No recursive deletion: unexpected data or mountpoints are retained.
             for entry in runtime.iterdir():
                 mode = entry.lstat().st_mode
+                # startup-items-started: the desktop's once-per-login note (NativeManager::startStartupItems).
                 if stat.S_ISSOCK(mode) or (stat.S_ISREG(mode) and entry.name in
-                        ("sway.conf", "display-topology.json", "display-topology.json.applied")) or (stat.S_ISREG(mode) and
+                        ("sway.conf", "display-topology.json", "display-topology.json.applied",
+                         "startup-items-started")) or (stat.S_ISREG(mode) and
                         re.fullmatch(r"wayland-[0-9]+\.lock", entry.name)):
                     entry.unlink()
             try:
@@ -2456,9 +2458,10 @@ def run(options):
                 state["runtime_removed"] = True
             except OSError:
                 state["runtime_removed"] = False
+                # Not a failed session: SDDM reads a login session's 1 as an authentication error and
+                # then never shows its login screen again (potato, 2026-12-31: black after Log Out).
                 print("Session runtime retained without recursive deletion: " + str(runtime),
                       file=sys.stderr)
-                result = 1
             state["finished"] = True
             state["ready"] = False
             record()
