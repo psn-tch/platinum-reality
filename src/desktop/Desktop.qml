@@ -1319,16 +1319,39 @@ Rectangle {
         if(endTracking)manager.endMenu()
     }
     FontMetrics {id:menuFontMetrics;font.family:desktop.appearance.fontFamily;font.pixelSize:12;font.bold:desktop.menuFontBold}
+    // Each menu as wide as 9.2.2 makes it (measured in Lily Hewitt's VM, 2026-12-31): the text 20 px in, then
+    // 14 px to the edge (17 here, with this frame); with a key, 13 px (16) and the key column, its ⌘ 38 px
+    // from the edge and any other modifiers left of it. No other minimum: 9.2.2's Help is 127 px wide.
     function shellMenuWidth(entries,exported) {
-        let width=180
+        let width=exported ? 180 : 60
         for(let entry of entries){
             if(entry.separator)continue
             let text=exported ? entry.label : entry.text
             let key=entry.key || ""
-            width=Math.max(width,Math.ceil(menuFontMetrics.advanceWidth(text || "")+menuFontMetrics.advanceWidth(key))+
-                (entry.glyph || entry.swatch ? 24 : 0)+44)
+            let right=17
+            if(key){
+                const parts=menuKeyParts(key)
+                right=16+menuKeyColumn+Math.max(0,Math.ceil(menuModifiersWidth(parts.modifiers)-menuFontMetrics.advanceWidth("⌘")))
+            } else if(entry.children || entry.bars) right=29
+            width=Math.max(width,Math.ceil(menuFontMetrics.advanceWidth(text || ""))+(entry.glyph || entry.swatch ? 39 : 20)+right)
         }
         return Math.min(menuArea.width/barScale,width)
+    }
+    // The ⌘ column: it starts 38 px from the menu's right edge, as 9.2.2 draws keys.
+    readonly property int menuKeyColumn: 38
+    // A key as 9.2.2 lays it out: its modifiers (⌃⌥⇧⌘) end where the key itself starts.
+    // 9.2.2's shift arrow in menus, dot for dot (its fonts have no ⇧): [x, y, opacity] on a 12x9 grid.
+    readonly property var menuShiftGlyph: [[5,0,0.67],[6,0,0.67],[4,1,0.67],[5,1,0.86],[6,1,0.86],[7,1,0.67],[3,2,0.67],[4,2,0.86],[5,2,0.07],[6,2,0.07],[7,2,0.8],[8,2,0.67],[2,3,0.67],[3,3,0.67],[8,3,0.67],[9,3,0.67],[1,4,0.67],[2,4,0.67],[9,4,0.67],[10,4,0.67],[0,5,0.67],[1,5,1.0],[2,5,1.0],[3,5,1.0],[8,5,1.0],[9,5,1.0],[10,5,1.0],[11,5,0.67],[3,6,1.0],[8,6,1.0],[3,7,1.0],[8,7,1.0],[3,8,1.0],[4,8,1.0],[5,8,1.0],[6,8,1.0],[7,8,1.0],[8,8,1.0]]
+    // How wide a key's modifiers draw: the ⇧ is the 12 px arrow and 2 px of space; the rest are the font's.
+    function menuModifiersWidth(modifiers) {
+        let width=0
+        for(const c of modifiers)width+=c==="⇧" ? 14 : menuFontMetrics.advanceWidth(c)
+        return width
+    }
+    function menuKeyParts(key) {
+        let at=0
+        while(at<key.length && "⌃⌥⇧⌘".indexOf(key[at])>=0)at++
+        return {modifiers:key.slice(0,at),key:key.slice(at)}
     }
     function populate(menu, entries, generation, revision) {
         menu.width=desktop.shellMenuWidth(entries,true)
@@ -2068,7 +2091,7 @@ Rectangle {
             required property var modelData
             required property int index
             property bool submenuRow: false
-            width:parent?parent.width:200;height:modelData.separator?4:16
+            width:parent?parent.width:200;height:modelData.separator?6:16
             readonly property bool blinking:desktop.blinkFlashes>0 && desktop.blinkRow===objectName
             readonly property bool lit:!modelData.separator && modelData.enabled!==false && (blinking ? desktop.blinkFlashes%2===1 : ((desktop.menuKeyboardMode ? (submenuRow ? desktop.navigatingSubmenu && index===desktop.submenuSelection : !desktop.navigatingSubmenu && index===desktop.menuSelection) : entryMouse.containsMouse) ||
                 (!submenuRow && Boolean(modelData.children) && desktop.openSubmenu===index)))
@@ -2077,6 +2100,7 @@ Rectangle {
             Rectangle {visible:row.lit;x:parent.width-1;y:0;width:1;height:parent.height;color:desktop.menuHighlightDark}
             Rectangle {visible:row.lit && index===0 && desktop.stripModule==="";x:0;y:0;width:parent.width-1;height:1;color:desktop.menuHighlightLight}
             objectName:"desktop-command-"+(modelData.name?modelData.name:modelData.action)
+            // 9.2.2's line: 6 px of row, #888 then white (measured in Lily Hewitt's VM).
             Rectangle{visible:Boolean(modelData.separator);x:0;y:2;width:parent.width;height:1;color:"#888"}
             Rectangle{visible:Boolean(modelData.separator);x:0;y:3;width:parent.width;height:1;color:"white"}
             Text{visible:Boolean(modelData.checked);anchors.verticalCenter:parent.verticalCenter;x:4;text:"✓";font.pixelSize:12;color:row.lit?"white":"black"}
@@ -2090,7 +2114,13 @@ Rectangle {
             MenuGlyph {objectName:"menu-glyph-"+(modelData.plainText||modelData.text||"");visible:Boolean(modelData.glyph);x:17;anchors.verticalCenter:parent.verticalCenter;source:modelData.icon || "";kind:modelData.glyph?modelData.glyph:"application"}
             Text{visible:!modelData.separator;anchors.verticalCenter:parent.verticalCenter;x:modelData.glyph || modelData.swatch?39:20;width:parent.width-x-20;elide:Text.ElideRight
                 text:modelData.text?modelData.text:"";textFormat:Text.PlainText;color:modelData.enabled===false?"#777":row.lit?"white":"black";font.family:desktop.appearance.fontFamily;font.bold:desktop.menuFontBold;font.pixelSize:12;font.italic:Boolean(modelData.heading)}
-            Text{visible:Boolean(modelData.children);anchors.right:parent.right;anchors.rightMargin:6;anchors.verticalCenter:parent.verticalCenter;text:"▶";font.pixelSize:9;color:row.lit?"white":"black"}
+            // A submenu's triangle, 6 by 11 px and 6 px from the edge, in the text's colour (grey when off), as 9.2.2's.
+            Item {
+                visible:Boolean(modelData.children);objectName:"menu-submenu-arrow";x:parent.width-12;y:1;width:6;height:11
+                Repeater {model:11
+                    Rectangle {required property int index;x:0;y:index;height:1;width:6-Math.abs(5-index)
+                               color:row.modelData.enabled===false?"#777":row.lit?"white":"black"}}
+            }
             // A Wi-Fi network: its lock (secured) and four signal bars, at the right.
             Row {visible:Boolean(modelData.bars);objectName:"menu-signal-"+(modelData.text?modelData.text:"");anchors.right:parent.right;anchors.rightMargin:10
                 anchors.verticalCenter:parent.verticalCenter;spacing:6
@@ -2105,8 +2135,29 @@ Rectangle {
                     Rectangle {x:4;y:6;width:3;height:6;color:parent.bars>=2?parent.on:parent.off}
                     Rectangle {x:8;y:3;width:3;height:9;color:parent.bars>=3?parent.on:parent.off}
                     Rectangle {x:12;y:0;width:3;height:12;color:parent.bars>=4?parent.on:parent.off}}}
-            Text{visible:Boolean(modelData.key);objectName:"menu-key-"+(modelData.text?modelData.text:"");anchors.right:parent.right;anchors.rightMargin:10;anchors.verticalCenter:parent.verticalCenter
-                text:modelData.key?modelData.key:"";textFormat:Text.PlainText;font.family:desktop.appearance.fontFamily;font.bold:desktop.menuFontBold;font.pixelSize:12;color:modelData.enabled===false?"#777":row.lit?"white":"black"}
+            // The key in 9.2.2's column: the ⌘ always at the same place, the key after it.
+            readonly property var keyParts:desktop.menuKeyParts(modelData.key?modelData.key:"")
+            readonly property real keyX:width-desktop.menuKeyColumn+menuFontMetrics.advanceWidth("⌘")
+            readonly property color keyColor:modelData.enabled===false?"#777":row.lit?"white":"black"
+            Row {
+                visible:Boolean(modelData.key);objectName:"menu-key-"+(modelData.text?modelData.text:"");x:row.keyX-width;height:parent.height
+                // The whole key, for tests and accessibility.
+                readonly property string key:modelData.key?modelData.key:""
+                Repeater {
+                    model:row.keyParts.modifiers.split("")
+                    delegate:Item {
+                        required property string modelData
+                        width:modelData==="⇧" ? 14 : modifier.implicitWidth;height:parent.height
+                        Text {id:modifier;visible:parent.modelData!=="⇧";anchors.verticalCenter:parent.verticalCenter;text:parent.modelData
+                              textFormat:Text.PlainText;font.family:desktop.appearance.fontFamily;font.bold:desktop.menuFontBold;font.pixelSize:12;color:row.keyColor}
+                        Item {visible:parent.modelData==="⇧";y:2;width:12;height:9
+                            Repeater {model:desktop.menuShiftGlyph
+                                Rectangle {required property var modelData;x:modelData[0];y:modelData[1];width:1;height:1;color:row.keyColor;opacity:modelData[2]}}}
+                    }
+                }
+            }
+            Text{visible:Boolean(modelData.key);x:row.keyX;anchors.verticalCenter:parent.verticalCenter
+                text:row.keyParts.key;textFormat:Text.PlainText;font.family:desktop.appearance.fontFamily;font.bold:desktop.menuFontBold;font.pixelSize:12;color:modelData.enabled===false?"#777":row.lit?"white":"black"}
             MouseArea{id:entryMouse;anchors.fill:parent;enabled:!modelData.separator && modelData.enabled!==false;hoverEnabled:true
                 onEntered:if(!desktop.menuKeyboardMode && !row.submenuRow && !(desktop.stripModule!=="" && Date.now()-desktop.stripMenuOpenedAt<300)){if(modelData.children)desktop.openShellSubmenu(index,modelData.children,row.mapToItem(desktop,0,0).y);else desktop.openSubmenu=-1}
                 onPositionChanged:if(!row.submenuRow && modelData.children && desktop.openSubmenu!==index && desktop.stripModule!=="" &&

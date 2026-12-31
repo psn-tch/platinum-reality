@@ -3561,6 +3561,60 @@ class DesktopTests : public QObject
         QVERIFY(click("menu-shortcuts-restore-all"));
         QTRY_COMPARE(shortcuts->label("file.duplicate"), QString("⌘D"));
     }
+    void menusAreLaidOutAs922Draws()
+    {
+        // Measured in Lily Hewitt's 9.2.2 VM: every ⌘ in one column (other modifiers to its left), lines
+        // 6 px high, submenu triangles 6 by 11, and menus no wider than their items need.
+        QTemporaryDir root;
+        QQuickView view;
+        view.resize(640, 480);
+        NativeManager manager(nullptr, &view, root.path(), root.path() + "/profile", {});
+        view.rootContext()->setContextProperty("manager", &manager);
+        view.setSource(QUrl("qrc:/desktop/src/desktop/Desktop.qml"));
+        QVERIFY(view.status() != QQuickView::Error);
+        const auto clearView = qScopeGuard([&] { view.setSource({}); });
+        view.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&view));
+        const auto item = [&](const QString &name) { view.grabWindow(); return visualItem(view.contentItem(), name); };
+        const auto open = [&](int index)
+        {
+            QTest::mouseClick(&view, Qt::LeftButton, {}, QPoint(400, 300));
+            auto *title = item("bar-entry-" + QString::number(index));
+            QVERIFY(title);
+            QTest::mouseClick(&view, Qt::LeftButton, {}, title->mapToScene(QPointF(title->width() / 2, title->height() / 2)).toPoint());
+        };
+        open(1);
+        QQuickItem *newFolder = nullptr, *trash = nullptr;
+        QTRY_VERIFY((newFolder = item("menu-key-New Folder")) && (trash = item("menu-key-Move To Trash")));
+        // The modifiers end at the same x, whatever comes after them.
+        QCOMPARE(newFolder->x() + newFolder->width(), trash->x() + trash->width());
+        QCOMPARE(newFolder->property("key").toString(), QString("⌘N"));
+        auto *row = newFolder->parentItem();
+        int separators = 0;
+        for (auto *child : row->parentItem()->childItems())
+            if (child->objectName() == "desktop-command-separator")
+            {
+                QCOMPARE(child->height(), 6.0);
+                ++separators;
+            }
+        QVERIFY(separators >= 4);
+        auto *getInfo = item("desktop-command-file-get-info");
+        QVERIFY(getInfo);
+        QQuickItem *arrow = nullptr;
+        for (auto *child : getInfo->childItems())
+            if (child->objectName() == "menu-submenu-arrow")
+                arrow = child;
+        QVERIFY(arrow && arrow->isVisible());
+        QCOMPARE(arrow->width(), 6.0);
+        QCOMPARE(arrow->height(), 11.0);
+        QCOMPARE(arrow->parentItem()->width() - arrow->x() - arrow->width(), 6.0);
+        // Special's Empty Trash: ⇧ is drawn, then ⌘, and the ⌘ column is the File menu's.
+        open(5);
+        QQuickItem *empty = nullptr;
+        QTRY_VERIFY((empty = item("menu-key-Empty Trash…")));
+        QCOMPARE(empty->property("key").toString(), QString("⇧⌘⌫"));
+        QCOMPARE(empty->parentItem()->width() - (empty->x() + empty->width()), row->width() - (newFolder->x() + newFolder->width()));
+    }
     void desktopMenusFollow922AndShowTheUsersKeys()
     {
         // Lily Hewitt, 2026-12-31: the menus as close to 9.2.2 as can be, in order, names and keys (her
