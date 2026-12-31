@@ -3609,11 +3609,12 @@ class DesktopTests : public QObject
         QCOMPARE(arrow->height(), 11.0);
         QCOMPARE(arrow->parentItem()->width() - arrow->x() - arrow->width(), 6.0);
         // Special's Empty Trash: ⇧ is drawn, then ⌘, and the ⌘ column is the File menu's.
+        const qreal column = row->width() - (newFolder->x() + newFolder->width());
         open(5);
         QQuickItem *empty = nullptr;
         QTRY_VERIFY((empty = item("menu-key-Empty Trash…")));
         QCOMPARE(empty->property("key").toString(), QString("⇧⌘⌫"));
-        QCOMPARE(empty->parentItem()->width() - (empty->x() + empty->width()), row->width() - (newFolder->x() + newFolder->width()));
+        QCOMPARE(empty->parentItem()->width() - (empty->x() + empty->width()), column);
     }
     void desktopMenusFollow922AndShowTheUsersKeys()
     {
