@@ -3026,6 +3026,10 @@ class NativeTests : public QObject
         });
         const auto open = [&] {
             if (app.state() != QProcess::NotRunning) { app.kill(); app.waitForFinished(3000); }
+            // The killed probe's window can still be listed for a moment: found at once, it then
+            // vanished before the new one mapped (flaky after eachScreenHasItsOwnWorkspaces, 2026-12-31).
+            for (int attempt = 0; attempt < 200 && !first(manager, "Native Probe Placed").isEmpty(); ++attempt)
+                QTest::qWait(25);
             app.start(QCoreApplication::applicationDirPath() + "/native-probe", {"Placed"});
             if (!app.waitForStarted())
                 return QVariantMap{};
