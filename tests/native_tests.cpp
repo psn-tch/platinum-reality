@@ -6053,7 +6053,17 @@ class NativeTests : public QObject
             QTRY_VERIFY(manager.canCloseActiveWindow());
             QCOMPARE(manager.activeWindowId(), expectedWindow);
             QVERIFY(!manager.desktopActive());
-            auto *binding = root->findChild<QObject *>("fallback-close-window-shortcut");
+            // Close Window's key from the shortcut table (MenuShortcuts), as the File menu shows it. Its
+            // Shortcut sits in a Repeater's item, which is the desktop's visual child, not its QObject one.
+            QObject *binding = nullptr;
+            std::function<void(QQuickItem *)> look = [&](QQuickItem *item)
+            {
+                if (!binding)
+                    binding = item->findChild<QObject *>("menu-shortcut-file.close-window", Qt::FindDirectChildrenOnly);
+                for (auto *child : item->childItems())
+                    look(child);
+            };
+            look(scene.view.contentItem());
             QVERIFY(binding);
             QTRY_VERIFY(binding->property("enabled").toBool());
             // Use the same hardware-shaped Meta chord as the other native shortcut
@@ -6652,9 +6662,9 @@ class NativeTests : public QObject
         QTest::qWait(1200);
         QVERIFY(typeAscii(&scene.view,"n"));
         QTRY_COMPARE(items->selectedNames(),QString("QuickTime Player"));
-        // Command keys are not typing.
+        // Command keys are not typing (K: a key no menu command has; Command-M is Make Alias).
         QTest::qWait(1200);
-        commandKey(&scene.view,Qt::Key_M,50);
+        commandKey(&scene.view,Qt::Key_K,37);
         QTest::qWait(100);
         QCOMPARE(items->selectedNames(),QString("QuickTime Player"));
     }
@@ -8646,7 +8656,7 @@ class NativeTests : public QObject
         QTest::addColumn<QString>("action");
         for (const auto &modifier : {QByteArray("super"), QByteArray("ctrl")})
             for (const auto &pair : {std::pair{"i", "info"}, {"o", "open"}, {"c", "copy"},
-                                     {"a", "select-all"}, {"shift+n", "new-folder"},
+                                     {"a", "select-all"}, {"n", "new-folder"},
                                      {"d", "duplicate"}, {"backspace", "trash"}, {"e", "eject-guard"}})
                 QTest::newRow((modifier+"+"+pair.first).constData()) << modifier+"+"+pair.first << QString(pair.second);
         QTest::newRow("F2") << QByteArray("f2") << QString("rename");
