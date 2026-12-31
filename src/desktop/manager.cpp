@@ -3934,6 +3934,14 @@ QStringList NativeManager::personalStripIcons() const
         modules << icon.completeBaseName();
     return modules;
 }
+QStringList NativeManager::personalControlPanelIcons() const
+{
+    QStringList panels;
+    for (const auto &icon : QDir(m_personalAssets + "/icons/control-panels").entryInfoList({"*.png"}, QDir::Files | QDir::Readable))
+        if (!icon.completeBaseName().endsWith("-16"))
+            panels << icon.completeBaseName();
+    return panels;
+}
 QUrl NativeManager::personalAsset(const QString &name) const
 {
     const QFileInfo file(m_personalAssets + "/" + name);

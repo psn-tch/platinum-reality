@@ -31,14 +31,16 @@ copy first, and the import stops if the source changes meanwhile. Nothing is dow
 | Platinum interface sounds | Appearance ▸ Sound Sets ▸ Platinum Sounds | `sounds/platinum/` + `manifest.json` |
 | Finder icons | System Resources / System `icns` | `icons/<name>.png`, `-16.png` |
 | Control Strip icons | Control Strip Modules: Sound Volume, SoundSource, Energy Settings (`ics8`/`ics#`) | `icons/control-strip/<module>.png` |
+| Control Panel icons | Control Panels: the icon the Finder shows for each control panel we have (its `BNDL`'s `APPC` or `cdev` icon family; Network is TCP/IP's) | `icons/control-panels/<panel>.png`, `-16.png` |
 | Cursors | System `CURS`/`acur` | `cursors/Platinum-MacOS9/` (Xcursor theme) |
 | About This Computer picture | Finder `PICT` 4000 | `icons/about-banner.png`, `about-logo.png` |
 | Desktop pictures | Appearance ▸ Desktop Pictures (JPEG) | `desktop-pictures/<Collection>/` |
 
 A Mac OS 9.2.2 install CD's own System Folder holds the System, Finder and System Resources but
-not the Control Strip modules, Platinum Sounds or desktop pictures (those are inside the
-installer's packages, which the importer does not unpack); an installed Mac OS 9 disk has all of
-them. Measured on Lily Hewitt's 9.2.2 disk: 183 files; on the 9.2.2 install CD: 78.
+not the Control Strip modules, Platinum Sounds, desktop pictures or control panels other than Startup
+Disk (those are inside the installer's packages, which the importer does not unpack); an installed
+Mac OS 9 disk has all of them. Measured on Lily Hewitt's 9.2.2 disk: 228 files (36 of them the 18
+control panels' icons); on the 9.2.2 install CD: 88.
 
 ## Licensing
 

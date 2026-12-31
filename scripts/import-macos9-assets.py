@@ -16,6 +16,8 @@ $XDG_DATA_HOME/platinum-reality/assets, which is never part of the repository or
   desktop-pictures/<Collection>/<Name>.jpg  the Appearance desktop pictures (JPEG files)
   icons/control-strip/<module>.png  16 px icons of the Control Strip modules Platinum Dreams
                             has equivalents for (sound, soundsource, energy)
+  icons/control-panels/<panel>.png, <panel>-16.png  the icon of each 9.2.2 control panel Platinum
+                            Dreams has an equivalent for, by our panel's id (shown in Control Panels)
   cursors/Platinum-MacOS9/  an Xcursor theme from the System file's cursors (the arrow lives in ROM,
                             so it and anything else missing come from the inherited theme)
 
@@ -50,6 +52,18 @@ STRIP = 'System Folder/Control Strip Modules'
 # the strip (found by matching a 9.2.2 strip capture, docs/fidelity/control-strip.md), and our name.
 STRIP_ICONS = {'Sound Volume': (256, 'sound'), 'SoundSource Strip': (669, 'soundsource'),
                'Energy Settings': (256, 'energy')}
+PANELS = 'System Folder/Control Panels'
+# Our control panels with a 9.2.2 counterpart: panel id (ControlPanelsWindow.qml) -> the control panel's
+# file. Network is closest to TCP/IP; Fingerprints, Bluetooth and Handheld have none and keep our drawings.
+PANEL_ICONS = {'apple-menu-options': 'Apple Menu Options', 'control-strip': 'Control Strip',
+               'date-time': 'Date & Time', 'energy': 'Energy Saver', 'extensions-manager': 'Extensions Manager',
+               'file-exchange': 'File Exchange', 'general': 'General Controls', 'keyboard': 'Keyboard',
+               'location-manager': 'Location Manager', 'memory': 'Memory', 'monitors': 'Monitors',
+               'mouse': 'Mouse', 'network': 'TCP/IP', 'numbers': 'Numbers', 'sound': 'Sound', 'speech': 'Speech',
+               'startup-disk': 'Startup Disk', 'text': 'Text'}
+# The file kinds of a control panel, preferred in this order when its bundle lists several (Control
+# Strip's also has an 'appe'): Mac OS 9's control panel applications, then the older 'cdev's.
+PANEL_KINDS = (b'APPC', b'cdev')
 MAX_PICTURE_BYTES = 16 * 1024 * 1024
 # Standard icon resource IDs (Icons.h) and the names the desktop looks for.
 ICONS = {-4000: 'document', -3999: 'folder', -3997: 'folder-open', -3996: 'application',
@@ -235,6 +249,40 @@ def small_icon(fork, identity):
 def large_icon(fork, identity):
     """A 32x32 icon from separate 'icl8' (colour, Mac palette) and 'ICN#' (bitmap then mask) resources."""
     return classic_icon(fork, identity, 32)
+
+
+def bundle(fork):
+    """The first 'BNDL' as {kind: {local id: resource id}} ('FREF' and 'ICN#' among them), else {}."""
+    for _, _, data in resources(fork, b'BNDL'):
+        (kinds,) = struct.unpack_from('>H', data, 6)
+        at, table = 8, {}
+        for _ in range(kinds + 1):
+            kind, count = struct.unpack_from('>4sH', data, at)
+            at += 6
+            table[kind] = dict(struct.unpack_from('>hh', data, at + 4 * n) for n in range(count + 1))
+            at += 4 * (count + 1)
+        return table
+    return {}
+
+
+def finder_icon(fork, kinds):
+    """The icon family ID the Finder shows for a file of the first of `kinds` its bundle lists: the
+    bundle's 'FREF' for that kind names a local icon ID, which the bundle's 'ICN#' list maps."""
+    table = bundle(fork)
+    local_icons = {}
+    for identity, _, data in resources(fork, b'FREF'):
+        if identity in table.get(b'FREF', {}).values() and len(data) >= 6:
+            local_icons.setdefault(data[:4], struct.unpack_from('>h', data, 4)[0])
+    for kind in kinds:
+        if kind in local_icons:
+            return table.get(b'ICN#', {}).get(local_icons[kind])
+    return None
+
+
+def spellings(name):
+    """A Mac file name as each reader lists it: '/' is itself in classic HFS, '_' through 7-Zip and ':'
+    on a mounted disk (TCP/IP)."""
+    return dict.fromkeys((name, name.replace('/', '_'), name.replace('/', ':')))
 
 
 def png(width, height, pixels):
@@ -517,6 +565,9 @@ def extract_forks(source, work):
     strip = {name: f'{root}/{STRIP}/{name}' for name in STRIP_ICONS}
     got = volume.forks(strip.values(), True)
     found['strip'] = {name: got[path] for name, path in strip.items() if path in got}
+    panels = {f'{root}/{PANELS}/{spelling}': name for name in PANEL_ICONS.values() for spelling in spellings(name)}
+    got = volume.forks(list(panels), True)
+    found['panels'] = {panels[path]: data for path, data in got.items()}
     # Desktop pictures: data forks one folder deep (<Collection>/<Name>), JPEG only.
     base = f'{root}/{PICTURES}/'
     pictures = [p for p in volume.files if p.startswith(base) and p[len(base):].count('/') == 1]
@@ -683,6 +734,21 @@ def main():
         else:
             kept += 1
     close('Control Strip icons')
+    panel_icons = icons / 'control-panels'
+    for panel, file in PANEL_ICONS.items():
+        fork = forks['panels'].get(file)
+        identity = finder_icon(fork, PANEL_KINDS) if fork else None
+        for size, suffix in ((32, ''), (16, '-16')):
+            pixels = identity is not None and classic_icon(fork, identity, size)
+            if not pixels:
+                skipped += 1
+                continue
+            panel_icons.mkdir(parents=True, exist_ok=True)
+            if write(panel_icons / f'{panel}{suffix}.png', png(size, size, pixels), options.replace):
+                written += 1
+            else:
+                kept += 1
+    close('Control Panel icons')
     cursors = {identity: data for identity, _, data in resources(forks[SYSTEM], b'CURS')}
     animations = {identity: data for identity, _, data in resources(forks[SYSTEM], b'acur')}
     theme = options.assets.expanduser() / 'cursors' / CURSOR_THEME

@@ -321,6 +321,8 @@ class NativeManager final : public QAbstractListModel
     // The Control Strip modules with their own icon there (icons/control-strip/<module>.png), read
     // again after an import, so the strip never asks for an icon that is not there.
     Q_PROPERTY(QStringList personalStripIcons READ personalStripIcons NOTIFY personalStripIconsChanged)
+    // Likewise the control panels with their 9.2.2 icon (icons/control-panels/<panel id>.png).
+    Q_PROPERTY(QStringList personalControlPanelIcons READ personalControlPanelIcons NOTIFY personalStripIconsChanged)
     Q_PROPERTY(QObject *clipboard READ clipboard CONSTANT)
     // One of the desktop's own menus is open (set by Desktop.qml): a key closes it.
     Q_PROPERTY(bool shellMenuOpen MEMBER m_shellMenuOpen)
@@ -443,6 +445,7 @@ class NativeManager final : public QAbstractListModel
     QObject *battery() const { return m_battery; }
     QString personalAssets() const { return m_personalAssets; }
     QStringList personalStripIcons() const;
+    QStringList personalControlPanelIcons() const;
     // A file of the user's own assets ("icons/about-logo.png") as a URL, or empty when it is not there,
     // so an optional picture is never asked for (each missing one is a warning in the journal).
     Q_INVOKABLE QUrl personalAsset(const QString &name) const;

@@ -2,6 +2,7 @@
 """The Mac OS 9 asset importer, on synthetic resources and volumes (no Apple data in the repository)."""
 import importlib.util
 from pathlib import Path
+import re
 import struct
 import unittest
 
@@ -180,6 +181,27 @@ class ImporterTests(unittest.TestCase):
         self.assertEqual(tuple(pixels[-4:]), importer.PALETTE[9] + (255,))
         self.assertEqual(pixels[3], 0)  # the first pixel is outside the mask
         self.assertIsNone(importer.large_icon(fork_data, importer.KEYCHAIN_ICON + 1))
+
+    def test_control_panel_icon_is_the_one_its_bundle_gives_the_control_panel(self):
+        # Like 9.2.2's Control Strip: the bundle lists an 'appe' first and the control panel ('APPC') second;
+        # local icon 1 is icon family 129. A 'FREF' the bundle does not list is not the file's.
+        bundle = struct.pack('>4shH', b'sdev', 0, 1)
+        bundle += struct.pack('>4sH', b'ICN#', 1) + struct.pack('>hhhh', 0, 128, 1, 129)
+        bundle += struct.pack('>4sH', b'FREF', 1) + struct.pack('>hhhh', 0, 128, 1, 129)
+        frefs = [(128, '', b'appe' + struct.pack('>h', 0) + b'\0'), (129, '', b'APPC' + struct.pack('>h', 1) + b'\0'),
+                 (130, '', b'cdev' + struct.pack('>h', 0) + b'\0')]
+        fork_data = forks({b'BNDL': [(128, '', bundle)], b'FREF': frefs})
+        self.assertEqual(importer.bundle(fork_data)[b'ICN#'], {0: 128, 1: 129})
+        self.assertEqual(importer.finder_icon(fork_data, importer.PANEL_KINDS), 129)
+        self.assertEqual(importer.finder_icon(fork_data, (b'appe',)), 128)
+        self.assertIsNone(importer.finder_icon(fork_data, (b'cdev',)))
+        self.assertIsNone(importer.finder_icon(forks({b'FREF': frefs}), importer.PANEL_KINDS))
+
+    def test_control_panel_files_are_looked_for_as_each_reader_spells_them(self):
+        self.assertEqual(list(importer.spellings('TCP/IP')), ['TCP/IP', 'TCP_IP', 'TCP:IP'])
+        self.assertEqual(list(importer.spellings('Mouse')), ['Mouse'])
+        # Each panel id is one the Control Panels window can ask for (lowercase words and hyphens).
+        self.assertTrue(all(re.fullmatch('[a-z-]+', panel) for panel in importer.PANEL_ICONS))
 
     def test_the_alert_icons_are_imported_by_name(self):
         # Alerts look for alert-stop.png and its neighbours (PlatinumStyle::standardIcon).

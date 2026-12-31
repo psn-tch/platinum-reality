@@ -2503,6 +2503,7 @@ Rectangle {
     }
     ControlPanelsWindow {
         id:controlPanels;z:front?3990:desktop.belowPasswordBox(controlPanels,0.75)
+        personalFolder:manager.personalAssets;personalIcons:manager.personalControlPanelIcons
         onRaised:desktop.bringShellWindowForward(controlPanels)
         onFrontChanged:if(!front && visible)desktop.controlPanelsReturnTo=0
         onClosed:{

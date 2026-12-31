@@ -2276,10 +2276,10 @@ class DesktopTests : public QObject
         QTRY_VERIFY(import->isEnabled());
         QTest::mouseClick(&view, Qt::LeftButton, {}, import->mapToScene(QPointF(10, 10)).toPoint());
         // Every kind is reported; this disk has none of them, and nothing went wrong.
-        QTRY_VERIFY_WITH_TIMEOUT(visualItem(view.contentItem(), "asset-importer-section-6"), 30000);
+        QTRY_VERIFY_WITH_TIMEOUT(visualItem(view.contentItem(), "asset-importer-section-7"), 30000);
         QCOMPARE(service->property("error").toString(), QString());
         const auto sections = service->property("sections").toList();
-        QCOMPARE(sections.size(), 7);
+        QCOMPARE(sections.size(), 8);
         QCOMPARE(sections.first().toMap().value("name").toString(), QString("Alert sounds"));
         QVERIFY(visualItem(view.contentItem(), "asset-importer-section-0")->property("text").toString()
                     .endsWith("not on this disk"));
@@ -6057,12 +6057,18 @@ class DesktopTests : public QObject
         QVERIFY(settings);
         // An icon imported from the user's own Mac OS 9 (here a stand-in) replaces our drawing. The
         // modules without one are never asked for: Potato's journal had a warning for each (0.49).
-        QTest::failOnWarning(QRegularExpression("Cannot open: .*/icons/(control-strip/|about-logo)"));
+        QTest::failOnWarning(QRegularExpression("Cannot open: .*/icons/(control-strip/|control-panels/|about-logo)"));
         QVERIFY(QDir().mkpath(manager.personalAssets() + "/icons/control-strip"));
+        QVERIFY(QDir().mkpath(manager.personalAssets() + "/icons/control-panels"));
         {
             QImage icon(16, 16, QImage::Format_ARGB32);
             icon.fill(QColor("#336699"));
             QVERIFY(icon.save(manager.personalAssets() + "/icons/control-strip/energy.png"));
+            // A control panel's icon comes at 32 px and 16 px; the list uses the 32 px one.
+            QVERIFY(icon.save(manager.personalAssets() + "/icons/control-panels/energy-16.png"));
+            QImage large(32, 32, QImage::Format_ARGB32);
+            large.fill(QColor("#336699"));
+            QVERIFY(large.save(manager.personalAssets() + "/icons/control-panels/energy.png"));
         }
         view.rootContext()->setContextProperty("manager", &manager);
         view.setSource(QUrl("qrc:/desktop/src/desktop/Desktop.qml"));
@@ -6341,6 +6347,14 @@ class DesktopTests : public QObject
         auto *energy = view.rootObject()->findChild<QObject *>("energy-panel");
         QVERIFY(energy);
         QTRY_VERIFY(energy->property("opened").toBool());
+        // In Control Panels' list, Energy Saver has its imported 9.2.2 icon; Keyboard, without one, our drawing.
+        QCOMPARE(manager.personalControlPanelIcons(), QStringList{"energy"});
+        auto *energyIcon = visualItem(view.contentItem(), "control-panel-icon-energy");
+        QTRY_VERIFY(energyIcon && energyIcon->isVisible());
+        QCOMPARE(energyIcon->width(), 32);
+        QVERIFY(!visualItem(view.contentItem(), "control-panel-glyph-energy")->isVisible());
+        QVERIFY(!visualItem(view.contentItem(), "control-panel-icon-keyboard")->isVisible());
+        QVERIFY(visualItem(view.contentItem(), "control-panel-glyph-keyboard")->isVisible());
         QTest::keyClick(&view, Qt::Key_Escape);
         QTRY_VERIFY(!energy->property("opened").toBool());
     }

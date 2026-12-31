@@ -29,6 +29,15 @@ FocusScope {
     readonly property var currentEntry: entries.find(function(e) { return e.id === window.current }) || null
     // The panel on screen; its `heading`, when it has one, names what it shows now (Add Bluetooth Device).
     property var currentPanel: null
+    // The user's own imported assets (scripts/import-macos9-assets.py): a panel with the 9.2.2 control
+    // panel's icon in <personalFolder>/icons/control-panels/<panelId>.png shows it instead of our drawing.
+    // Only the panels in personalIcons have one; the others are never asked for.
+    property string personalFolder: ""
+    property var personalIcons: []
+    function personalIcon(id) {
+        return personalFolder !== "" && /^[a-z-]+$/.test(id) && personalIcons.indexOf(id) >= 0
+            ? "file://" + encodeURI(personalFolder + "/icons/control-panels/" + id + ".png") : ""
+    }
     function show(id) {
         if (id && entries.some(function(e) { return e.id === id })) current = id
         visible = true
@@ -144,9 +153,20 @@ FocusScope {
                     x: 34; y: 7; width: Math.min(parent.width - 38, label.implicitWidth + 8); height: 20
                     color: modelData.id === window.current ? (window.activeFocus ? "#333" : "#999") : "transparent"
                 }
+                // The 9.2.2 icon at its own 32 px, centred where our 22 px drawing is.
+                Image {
+                    id: personalIcon
+                    objectName: "control-panel-icon-" + modelData.id
+                    x: 3; anchors.verticalCenter: parent.verticalCenter
+                    width: 32; height: 32; smooth: false
+                    source: window.personalIcon(modelData.id)
+                    visible: status === Image.Ready
+                }
                 StripGlyph {
+                    objectName: "control-panel-glyph-" + modelData.id
                     x: 8; anchors.verticalCenter: parent.verticalCenter
                     width: 22; height: 22; kind: modelData.glyph
+                    visible: !personalIcon.visible
                 }
                 Text {
                     id: label
