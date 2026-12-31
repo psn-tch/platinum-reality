@@ -129,6 +129,7 @@ NativeManager::NativeManager(QWaylandQuickCompositor *c, QQuickView *v, QString 
     m_input = new InputSettings(m_profile, this);
     m_energy = new EnergySettings(m_profile, this);
     m_menuShortcuts = new MenuShortcuts(m_profile, this);
+    m_finderPreferences = new FinderPreferences(m_profile, this);
     m_stickies = new StickyNotes(m_profile, this);
     m_notePad = new NotePad(m_profile, this);
     m_scrapbook = new Scrapbook(m_profile, this);
@@ -360,6 +361,7 @@ NativeManager::NativeManager(QWaylandQuickCompositor *c, QQuickView *v, QString 
     connect(m_input, &InputSettings::saved, this, [this] { requestSupervisor("input apply\n"); });
     connect(m_energy, &EnergySettings::errorOccurred, this, &NativeManager::errorOccurred);
     connect(m_menuShortcuts, &MenuShortcuts::errorOccurred, this, &NativeManager::errorOccurred);
+    connect(m_finderPreferences, &FinderPreferences::errorOccurred, this, &NativeManager::errorOccurred);
     connect(m_stickies, &StickyNotes::errorOccurred, this, &NativeManager::errorOccurred);
     // Typing is saved a moment later; quitting the desktop saves at once (~StickyNotes).
     connect(qApp, &QCoreApplication::aboutToQuit, m_stickies, &StickyNotes::saveNow);

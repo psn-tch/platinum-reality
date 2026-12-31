@@ -349,6 +349,9 @@ Rectangle {
         else if(action==="make-alias")desktopFiles.makeAliasSelected()
         else if(action==="print")manager.printing.printFiles(desktopFiles.selectedPaths())
         else if(action==="page-setup")pageSetupDialog.edit()
+        else if(action==="finder-preferences")preferencesWindow.show()
+        else if(action==="view-options")desktopViewOptions.edit()
+        else if(action==="show-balloons")manager.finderPreferences.balloons=!manager.finderPreferences.balloons
         else if(action==="print-desktop")manager.printing.printListing("Desktop",desktopFiles.listingSummary(),desktopFiles.listing())
         else if(action==="show-original")showOriginal()
         else if(action==="arrange")desktopFiles.arrange(applicationId)
@@ -513,7 +516,7 @@ Rectangle {
         const current=desktopFiles.selectionLabel()
         return [{text:"None",action:"label",id:0,name:"label-0",checked:current===0},{separator:true,action:"separator"}]
             .concat(desktopFiles.labelChoices().map(function(l){
-                return {text:l.name,action:"label",id:l.index,name:"label-"+l.index,checked:current===l.index,swatch:l.color}}))
+                return {text:manager.finderPreferences.labelNames[l.index-1] || l.name,action:"label",id:l.index,name:"label-"+l.index,checked:current===l.index,swatch:l.color}}))
     }
     function showOriginal() {
         const target=desktopFiles.selectedAliasTarget
@@ -673,12 +676,36 @@ Rectangle {
     // Shell menus in the 9.2.2 Finder layout (docs/historical-fidelity-review.md F07/F08).
     // Each menu command's key comes from manager.menuShortcuts (9.2.2's or the user's, Keyboard ▸
     // Menu Shortcuts…): an entry names its command, and the key it shows is that command's.
-    function shellMenuEntries(index) { return withMenuKeys(rawShellMenuEntries(index), manager.menuShortcuts.revision) }
+    function shellMenuEntries(index) {
+        const kind=index>=0 && index<barEntries.length ? barEntries[index].kind : ""
+        const entries=rawShellMenuEntries(index)
+        return withMenuKeys(simpleFinder ? simpleMenu(kind,entries) : entries, manager.menuShortcuts.revision)
+    }
+    // Preferences ▸ Simple Finder: "only the essential features and commands" (Lily Hewitt's VM,
+    // 2026-12-31), the menus 9.2.2 left and none of their keys. Lock Screen and Log Out stay below Special's line.
+    readonly property bool simpleFinder:manager.finderPreferences.simpleFinder
+    readonly property var simpleMenus:({
+        "desktop-file":["file.new-folder","file.open","file.close-window","-","file.duplicate","-","file.find","file.search-internet"],
+        "desktop-edit":["edit.cut","edit.copy","edit.paste","-","edit.preferences"],
+        "desktop-view":["view.as-icons","view.as-buttons","view.as-list"],
+        "special":["special.empty-trash","-","special.eject","-","special.shut-down","-","lock-screen","special.log-out"]})
+    function simpleMenu(kind, entries) {
+        const kept=simpleMenus[kind]
+        if(!kept)return entries
+        let shown=[]
+        for(const id of kept){
+            if(id==="-"){if(shown.length && !shown[shown.length-1].separator)shown.push({separator:true,action:"separator"});continue}
+            const entry=entries.find(function(e){return e && (e.command===id || (!e.command && e.action===id))})
+            if(entry)shown.push(entry)
+        }
+        while(shown.length && shown[shown.length-1].separator)shown.pop()
+        return shown
+    }
     function withMenuKeys(entries, revision) {
         return entries.map(function(entry){
             if(!entry || (!entry.command && !entry.children))return entry
             let shown=Object.assign({},entry)
-            if(entry.command)shown.key=manager.menuShortcuts.label(entry.command)
+            if(entry.command)shown.key=simpleFinder ? "" : manager.menuShortcuts.label(entry.command)
             if(entry.children)shown.children=withMenuKeys(entry.children,revision)
             return shown
         })
@@ -704,7 +731,7 @@ Rectangle {
     // Command-N for a new note, a name field its Command-C.
     function commandAvailable(command) {
         const root=commandRoot(command)
-        if(root<0)return false
+        if(root<0 || simpleFinder)return false
         const typing=desktop.Window.activeFocusItem && desktop.Window.activeFocusItem.cursorPosition!==undefined
         if(typing && ["desktop-file","desktop-edit","desktop-view"].includes(barEntries[root].kind))
             return false
@@ -885,7 +912,7 @@ Rectangle {
             {text:"Select All",command:"edit.select-all",action:"none",enabled:false},
             {text:"Show Clipboard",command:"edit.show-clipboard",action:"show-clipboard",name:"show-clipboard",enabled:Boolean(manager.clipboard)},
             {separator:true,action:"separator"},
-            {text:"Preferences…",command:"edit.preferences",action:"finder-preferences",name:"edit-preferences",enabled:false}]
+            {text:"Preferences…",command:"edit.preferences",action:"finder-preferences",name:"edit-preferences"}]
         if(kind==="desktop-edit")return [
             {text:"Undo",command:"edit.undo",action:"none",enabled:false},
             {separator:true,action:"separator"},
@@ -896,7 +923,7 @@ Rectangle {
             {text:"Select All",command:"edit.select-all",action:"select-all",name:"edit-select-all"},
             {text:"Show Clipboard",command:"edit.show-clipboard",action:"show-clipboard",name:"show-clipboard",enabled:Boolean(manager.clipboard)},
             {separator:true,action:"separator"},
-            {text:"Preferences…",command:"edit.preferences",action:"finder-preferences",name:"edit-preferences",enabled:false}]
+            {text:"Preferences…",command:"edit.preferences",action:"finder-preferences",name:"edit-preferences"}]
         if(kind==="app-edit")return [
             {text:"Undo",key:"⌘Z",action:"edit",id:44,name:"edit-undo"},
             {separator:true,action:"separator"},
@@ -926,7 +953,7 @@ Rectangle {
                 {text:"by Label",action:"arrange",id:"label",name:"arrange-label"}]},
             {text:"Reset Column Positions",action:"none",enabled:false},
             {separator:true,action:"separator"},
-            {text:"View Options…",command:"view.view-options",action:"view-options",name:"view-options",enabled:false}]
+            {text:"View Options…",command:"view.view-options",action:"view-options",name:"view-options",enabled:ready}]
         if(kind==="window"){
             let windows=manager.windowMenu().filter(function(w){return !menuOutput || w.output===menuOutput})
                 .map(function(w){return {text:w.title,action:"window",id:w.id,checked:w.active}})
@@ -959,7 +986,7 @@ Rectangle {
             {text:"Add a Game to Game Mode…",action:"game-mode-add",name:"game-mode-add"}] : [])
         // The 9.2.2 Finder's Help menu; About Platinum Reality is this desktop's own.
         return [{text:"Help Center",command:"help.help-center",action:"help",name:"help-center"},
-            {text:"Show Balloons",command:"help.show-balloons",action:"show-balloons",name:"show-balloons",enabled:false},
+            {text:manager.finderPreferences.balloons ? "Hide Balloons" : "Show Balloons",command:"help.show-balloons",action:"show-balloons",name:"show-balloons"},
             {separator:true,action:"separator"},
             {text:"Mac Help",command:"help.mac-help",action:"help",name:"mac-help"},
             {separator:true,action:"separator"},
@@ -1654,16 +1681,20 @@ Rectangle {
             // application is in front, and come back with the Finder.
             visible:desktop.appearance.general.showDesktop || manager.desktopActive || manager.activeApplication==="Finder"
             z:desktopFiles.dragging && desktopEntry.isSelected ? 10000 : 0
-            x:itemX;y:itemY;width:100;height:76
-            DesktopIcon {anchors.horizontalCenter:parent.horizontalCenter;y:3;kind:desktopEntry.entryKind;selected:desktopEntry.isSelected && manager.desktopActive;labelColor:desktopEntry.labelColor;personalFolder:manager.personalAssets;full:desktopEntry.entryKind==="trash" && desktopFiles.trashFull}
-            Rectangle {x:29;y:0;width:42;height:42;color:"transparent";border.color:"#111";border.width:2;visible:desktopFiles.dropTarget===desktopEntry.entryKey}
+            readonly property bool small:desktopFiles.itemSize.height<40
+            x:itemX;y:itemY;width:desktopFiles.itemSize.width;height:desktopFiles.itemSize.height
+            DesktopIcon {
+                x:desktopEntry.small ? -9 : (parent.width-width)/2;y:desktopEntry.small ? -8 : 3
+                scale:desktopEntry.small ? 0.5 : 1
+                kind:desktopEntry.entryKind;selected:desktopEntry.isSelected && manager.desktopActive;labelColor:desktopEntry.labelColor;personalFolder:manager.personalAssets;full:desktopEntry.entryKind==="trash" && desktopFiles.trashFull}
+            Rectangle {x:desktopEntry.small?0:29;y:0;width:desktopEntry.small?18:42;height:desktopEntry.small?18:42;color:"transparent";border.color:"#111";border.width:2;visible:desktopFiles.dropTarget===desktopEntry.entryKey}
             Rectangle {
                 objectName:"desktop-label-"+desktopEntry.entryName
-                x:entryLabel.x+Math.floor((entryLabel.width-entryLabel.contentWidth)/2)-2;y:43
+                x:desktopEntry.small ? entryLabel.x-2 : entryLabel.x+Math.floor((entryLabel.width-entryLabel.contentWidth)/2)-2;y:entryLabel.y
                 width:Math.ceil(entryLabel.contentWidth)+4;height:Math.min(30,Math.ceil(entryLabel.contentHeight)+1)
                 color:desktopEntry.isSelected?(manager.desktopActive?"black":"#8995a2"):"white"
             }
-            Text {id:entryLabel;x:2;y:43;width:96;height:Math.min(30,implicitHeight+2);text:desktopEntry.entryName;textFormat:Text.PlainText;horizontalAlignment:Text.AlignHCenter;wrapMode:Text.Wrap;elide:Text.ElideRight;maximumLineCount:2
+            Text {id:entryLabel;x:desktopEntry.small?22:2;y:desktopEntry.small?2:43;width:desktopEntry.small?parent.width-24:96;height:Math.min(30,implicitHeight+2);text:desktopEntry.entryName;textFormat:Text.PlainText;horizontalAlignment:desktopEntry.small?Text.AlignLeft:Text.AlignHCenter;wrapMode:desktopEntry.small?Text.NoWrap:Text.Wrap;elide:Text.ElideRight;maximumLineCount:desktopEntry.small?1:2
                 color:desktopEntry.isSelected?"white":"black";font.italic:desktopEntry.entryKind==="link";font.pixelSize:12}
             MouseArea {
                 anchors.fill:parent
@@ -2780,9 +2811,9 @@ Rectangle {
     // Spring-loaded folders: a drag held a second over a desktop folder, disk or Trash opens it, so
     // the drop can go into its window (Mac OS 9).
     Timer {
-        id:springTimer;interval:1000
+        id:springTimer;interval:manager.finderPreferences.springDelayMs
         property string target:desktopFiles?desktopFiles.dropTarget:""
-        onTargetChanged:if(target!=="")restart();else stop()
+        onTargetChanged:if(target!=="" && manager.finderPreferences.springLoaded)restart();else stop()
         onTriggered:if(desktopFiles.dropTarget===target)desktopFiles.springOpen(target)
     }
     Repeater {
@@ -2883,6 +2914,23 @@ Rectangle {
         onAccepted:if(operation==="rename")desktopFiles.renameItem(targetKey,nameField.text);else desktopFiles.createFolder(nameField.text)
     }
     PageSetupDialog {id:pageSetupDialog;sessionManager:manager;printing:manager.printing}
+    DesktopViewOptionsDialog {id:desktopViewOptions;sessionManager:manager;preferences:manager.finderPreferences;personalFolder:manager.personalAssets}
+    function applyDesktopView() {
+        const view=manager.finderPreferences.desktopView
+        desktopFiles.setGrid(manager.finderPreferences.gridSpacing,view.size)
+        desktopFiles.setArrangement(view.arrangement,view.keepBy)
+    }
+    Connections {target:manager.finderPreferences;function onChanged(){desktop.applyDesktopView()}}
+    Item {Component.onCompleted:desktop.applyDesktopView()}
+    PreferencesWindow {
+        id:preferencesWindow
+        preferences:manager.finderPreferences
+        personalFolder:manager.personalAssets
+        z:front?3994:desktop.belowPasswordBox(preferencesWindow,0.79)
+        x:manager.primaryDisplayRect.x+Math.max(8,Math.round((manager.primaryDisplayRect.width-width)/2))
+        y:manager.primaryDisplayRect.y+Math.max(30,Math.round((manager.primaryDisplayRect.height-height)/4))
+        onRaised:desktop.bringShellWindowForward(preferencesWindow)
+    }
     // Special ▸ Erase Disk…: the disk described, then refused with 9.2.2's words or asked about.
     EraseDiskDialog {id:eraseDiskDialog;sessionManager:manager;eraser:manager.eraseDisk;personalFolder:manager.personalAssets}
     Connections {

@@ -28,7 +28,8 @@
 
 namespace
 {
-constexpr int itemWidth = 100, itemHeight = 76, topMargin = 40;
+// Large icons' cells (small ones are set by setIconSize).
+constexpr int largeWidth = 100, largeHeight = 76, topMargin = 40;
 constexpr int maximumEntries = 4096;
 struct OperationResult
 {
@@ -65,8 +66,8 @@ DesktopItems::DesktopItems(QString workspace, QString profile, QObject *parent, 
     : QAbstractListModel(parent), m_root(QDir(workspace).absolutePath()),
       m_profile(std::move(profile)), m_directory(m_root + "/Desktop"),
       m_operations(m_root, FinderPlaces::trashFor(m_profile), FinderPlaces::volumes),
-      m_viewport(std::max(itemWidth, viewport.width()),
-                 std::max(topMargin + itemHeight, viewport.height()))
+      m_viewport(std::max(largeWidth, viewport.width()),
+                 std::max(topMargin + largeHeight, viewport.height()))
 {
     QDir().mkpath(m_profile);
     if (!QFileInfo::exists(m_directory))
@@ -140,17 +141,17 @@ QPoint DesktopItems::position(const Entry &entry) const
             return fittedPosition(p);
         // Allow a moving group to cross a gap; settle onto visible work areas
         // on release rather than snapping on each intermediate mouse step.
-        return {std::clamp(p.x(), 0, std::max(0, m_viewport.width() - itemWidth)),
-                std::clamp(p.y(), 0, std::max(0, m_viewport.height() - itemHeight))};
+        return {std::clamp(p.x(), 0, std::max(0, m_viewport.width() - m_itemWidth)),
+                std::clamp(p.y(), 0, std::max(0, m_viewport.height() - m_itemHeight))};
     }
-    return {std::clamp(p.x(), 0, std::max(0, m_viewport.width() - itemWidth)),
-            std::clamp(p.y(), topMargin, std::max(topMargin, m_viewport.height() - itemHeight))};
+    return {std::clamp(p.x(), 0, std::max(0, m_viewport.width() - m_itemWidth)),
+            std::clamp(p.y(), topMargin, std::max(topMargin, m_viewport.height() - m_itemHeight))};
 }
 void DesktopItems::setViewport(int width, int height)
 {
     if (m_displayLayout)
         return; // A transient host configure must not replace the real screens.
-    const QSize size(std::max(itemWidth, width), std::max(topMargin + itemHeight, height));
+    const QSize size(std::max(m_itemWidth, width), std::max(topMargin + m_itemHeight, height));
     if (size == m_viewport)
         return;
     cancelSelection();
@@ -172,6 +173,8 @@ QVector<QRect> DesktopItems::placementAreas() const
 }
 QPoint DesktopItems::fittedPosition(QPoint requested, QSize footprint) const
 {
+    if (!footprint.isValid())
+        footprint = {m_itemWidth, m_itemHeight};
     const auto areas = placementAreas();
     QRegion visible;
     for (const auto &area : areas)
@@ -242,7 +245,7 @@ void DesktopItems::settlePlacement(const QSet<QString> &keys)
     for (const auto &entry : m_entries)
         if (keys.contains(entry.key))
         {
-            const QRect rectangle(m_positions.value(entry.key), QSize(itemWidth, itemHeight));
+            const QRect rectangle(m_positions.value(entry.key), QSize(m_itemWidth, m_itemHeight));
             bounds |= rectangle;
             fits = fits && QRegion(rectangle).subtracted(visible).isEmpty();
         }
@@ -373,6 +376,7 @@ void DesktopItems::refresh()
     endResetModel();
     if (m_selected != previousSelection)
         emit selectionChanged();
+    applyArrangement();
 }
 void DesktopItems::arrangeMissing()
 {
@@ -380,7 +384,7 @@ void DesktopItems::arrangeMissing()
     {
         const auto areas = placementAreas();
         const auto primary = areas.first();
-        const int right = std::max(primary.x(), primary.x() + primary.width() - itemWidth - 20);
+        const int right = std::max(primary.x(), primary.x() + primary.width() - m_itemWidth - 20);
         const auto place = [&](const QString &key, QPoint point)
         {
             if (!m_positions.contains(key))
@@ -394,17 +398,17 @@ void DesktopItems::arrangeMissing()
         QVector<QPoint> cells;
         for (const auto &area : areas)
         {
-            const int columns = std::max(1, (area.width() - 20) / 104);
-            const int rows = std::max(1, (area.height() - 10 - itemHeight) / 82 + 1);
+            const int columns = std::max(1, (area.width() - 20) / m_pitchX);
+            const int rows = std::max(1, (area.height() - 10 - m_itemHeight) / m_pitchY + 1);
             for (int column = 0; column < columns; ++column)
                 for (int row = 0; row < rows; ++row)
-                    cells.append(fittedPosition({area.x() + area.width() - itemWidth - 20 - column * 104,
-                                                 area.y() + 10 + row * 82}));
+                    cells.append(fittedPosition({area.x() + area.width() - m_itemWidth - 20 - column * m_pitchX,
+                                                 area.y() + 10 + row * m_pitchY}));
         }
         QVector<QRect> occupied;
         for (const auto &entry : m_entries)
             if (m_positions.contains(entry.key))
-                occupied.append(QRect(position(entry), QSize(itemWidth, itemHeight)));
+                occupied.append(QRect(position(entry), QSize(m_itemWidth, m_itemHeight)));
         int next = 0;
         for (const auto &entry : m_entries)
         {
@@ -417,16 +421,16 @@ void DesktopItems::arrangeMissing()
             {
                 point = cells.at(next);
                 if (std::none_of(occupied.cbegin(), occupied.cend(), [&](const QRect &rectangle)
-                                 { return rectangle.intersects(QRect(point, QSize(itemWidth, itemHeight))); }))
+                                 { return rectangle.intersects(QRect(point, QSize(m_itemWidth, m_itemHeight))); }))
                     break;
             }
             place(entry.key, point);
-            occupied.append(QRect(point, QSize(itemWidth, itemHeight)));
+            occupied.append(QRect(point, QSize(m_itemWidth, m_itemHeight)));
             ++next;
         }
         return;
     }
-    const int right = std::max(0, m_viewport.width() - itemWidth - 20);
+    const int right = std::max(0, m_viewport.width() - m_itemWidth - 20);
     if (!m_positions.contains("volume"))
     {
         m_positions["volume"] = {right, 50};
@@ -437,12 +441,12 @@ void DesktopItems::arrangeMissing()
         m_positions["trash"] = {right, std::max(topMargin, m_viewport.height() - 96)};
         m_automaticPositions.insert("trash");
     }
-    const int rows = std::max(1, (m_viewport.height() - 50 - itemHeight) / 82 + 1);
-    const int cellCount = rows * std::max(1, (m_viewport.width() - 20) / 104);
+    const int rows = std::max(1, (m_viewport.height() - 50 - m_itemHeight) / m_pitchY + 1);
+    const int cellCount = rows * std::max(1, (m_viewport.width() - 20) / m_pitchX);
     QVector<QRect> occupied;
     for (const auto &entry : m_entries)
         if (m_positions.contains(entry.key))
-            occupied.push_back(QRect(position(entry), QSize(itemWidth, itemHeight)));
+            occupied.push_back(QRect(position(entry), QSize(m_itemWidth, m_itemHeight)));
     int slot = 1;
     for (const auto &entry : m_entries)
     {
@@ -453,8 +457,8 @@ void DesktopItems::arrangeMissing()
         for (;; ++slot)
         {
             const int cell = slot % cellCount;
-            candidate = {std::max(0, right - (cell / rows) * 104), 50 + (cell % rows) * 82};
-            const QRect rectangle(candidate, QSize(itemWidth, itemHeight));
+            candidate = {std::max(0, right - (cell / rows) * m_pitchX), 50 + (cell % rows) * m_pitchY};
+            const QRect rectangle(candidate, QSize(m_itemWidth, m_itemHeight));
             if (slot >= cellCount ||
                 std::none_of(occupied.begin(), occupied.end(),
                              [&](const QRect &other) { return other.intersects(rectangle); }))
@@ -462,7 +466,7 @@ void DesktopItems::arrangeMissing()
         }
         m_positions[entry.key] = candidate;
         m_automaticPositions.insert(entry.key);
-        occupied.push_back(QRect(candidate, QSize(itemWidth, itemHeight)));
+        occupied.push_back(QRect(candidate, QSize(m_itemWidth, m_itemHeight)));
         ++slot;
     }
 }
@@ -533,7 +537,7 @@ void DesktopItems::updateSelection(int x, int y)
     for (const auto &entry : m_entries)
         if (m_selectionBase.contains(entry.key) ||
             (m_selectionOrigin != m_selectionPointer &&
-             rectangle.intersects(QRect(position(entry), QSize(itemWidth, itemHeight)))))
+             rectangle.intersects(QRect(position(entry), QSize(m_itemWidth, m_itemHeight)))))
             selected.insert(entry.key);
     if (selected != m_selected)
     {
@@ -573,7 +577,7 @@ void DesktopItems::moveSelected(int dx, int dy)
     QRect bounds;
     for (const auto &entry : m_entries)
         if (m_selected.contains(entry.key))
-            bounds |= QRect(position(entry), QSize(itemWidth, itemHeight));
+            bounds |= QRect(position(entry), QSize(m_itemWidth, m_itemHeight));
     dx = std::clamp(dx, -bounds.left(), m_viewport.width() - 1 - bounds.right());
     dy = std::clamp(dy, (m_displayLayout ? 0 : topMargin) - bounds.top(), m_viewport.height() - 1 - bounds.bottom());
     for (const auto &entry : m_entries)
@@ -620,7 +624,7 @@ const DesktopItems::Entry *DesktopItems::dropEntry(int x, int y) const
         return nullptr;
     for (auto it = m_entries.crbegin(); it != m_entries.crend(); ++it)
         if (!m_selected.contains(it->key) &&
-            QRect(position(*it), QSize(itemWidth, itemHeight)).contains(x, y) &&
+            QRect(position(*it), QSize(m_itemWidth, m_itemHeight)).contains(x, y) &&
             (it->kind == "trash" || m_operations.readableDirectory(it->path)))
             return &*it;
     return nullptr;
@@ -657,11 +661,20 @@ void DesktopItems::finishDrag(int x, int y, bool copy)
         const auto placed = QSet<QString>(m_dragPositions.keyBegin(), m_dragPositions.keyEnd());
         m_dragPositions.clear();
         settlePlacement(placed);
+        // View Options ▸ Always snap to grid: each icon dropped goes to the nearest cell.
+        if (m_arrangement == "grid")
+            for (const auto &key : placed)
+                m_positions[key] = snapped(m_positions.value(key));
         m_dropTarget.clear();
         emit dragChanged();
         if (m_displayLayout && !m_entries.isEmpty())
             emit dataChanged(index(0), index(rowCount() - 1), {XRole, YRole});
         savePositions();
+        // Keep arranged: an icon moved by hand goes back into the order.
+        if (m_arrangement == "keep")
+            arrange(m_keepBy);
+        else if (m_arrangement == "grid" && !m_displayLayout && !m_entries.isEmpty())
+            emit dataChanged(index(0), index(rowCount() - 1), {XRole, YRole});
     }
 }
 bool DesktopItems::savePositions()
@@ -833,6 +846,85 @@ bool DesktopItems::makeAliasSelected()
     m_selected = selected;
     notifySelection();
     return made.size() == paths.size();
+}
+// The grid arrangeMissing places icons on: columns from the right edge, rows from the top.
+QPoint DesktopItems::snapped(QPoint point) const
+{
+    QRect area(QPoint(0, 0), m_viewport);
+    int top = 50;
+    if (m_displayLayout)
+    {
+        const auto areas = placementAreas();
+        area = areas.first();
+        for (const auto &candidate : areas)
+            if (candidate.contains(point + QPoint(m_itemWidth / 2, m_itemHeight / 2)))
+            {
+                area = candidate;
+                break;
+            }
+        top = area.y() + 10;
+    }
+    const int right = std::max(area.x(), area.x() + area.width() - m_itemWidth - 20);
+    const int column = std::max(0, int(std::lround(double(right - point.x()) / m_pitchX)));
+    const int row = std::max(0, int(std::lround(double(point.y() - top) / m_pitchY)));
+    const QPoint cell(std::max(area.x(), right - column * m_pitchX), top + row * m_pitchY);
+    return m_displayLayout ? fittedPosition(cell) : cell;
+}
+void DesktopItems::applyArrangement()
+{
+    if (m_busy || m_entries.isEmpty())
+        return;
+    if (m_arrangement == "keep")
+    {
+        arrange(m_keepBy);
+        return;
+    }
+    if (m_arrangement != "grid")
+        return;
+    bool moved = false;
+    for (const auto &entry : m_entries)
+    {
+        const auto point = snapped(position(entry));
+        if (point != position(entry))
+            m_positions[entry.key] = point, moved = true;
+    }
+    if (!moved)
+        return;
+    emit dataChanged(index(0), index(rowCount() - 1), {XRole, YRole});
+    savePositions();
+}
+void DesktopItems::setArrangement(const QString &arrangement, const QString &keepBy)
+{
+    static const QStringList arrangements{"none", "grid", "keep"}, orders{"name", "modified", "created", "size", "kind", "label"};
+    const auto chosen = arrangements.contains(arrangement) ? arrangement : QString("none");
+    const auto by = orders.contains(keepBy) ? keepBy : QString("name");
+    if (chosen == m_arrangement && by == m_keepBy)
+        return;
+    m_arrangement = chosen;
+    m_keepBy = by;
+    emit arrangementChanged();
+    applyArrangement();
+}
+void DesktopItems::setGrid(const QString &spacing, const QString &iconSize)
+{
+    // Preferences ▸ Grid Spacing and View Options ▸ Icon Size (FinderPreferences::iconGrid's cells):
+    // large icons have their name under them, small ones beside them.
+    const bool tight = spacing == "tight", small = iconSize == "small";
+    const QSize pitch = small ? (tight ? QSize(136, 22) : QSize(168, 26)) : (tight ? QSize(88, 74) : QSize(104, 82));
+    const QSize item = small ? QSize(pitch.width() - 4, 20) : QSize(largeWidth, largeHeight);
+    if (pitch == QSize(m_pitchX, m_pitchY) && item == QSize(m_itemWidth, m_itemHeight))
+        return;
+    const bool resized = item != QSize(m_itemWidth, m_itemHeight);
+    m_pitchX = pitch.width();
+    m_pitchY = pitch.height();
+    m_itemWidth = item.width();
+    m_itemHeight = item.height();
+    emit arrangementChanged();
+    // New sizes start from a clean grid, as 9.2.2 does when the icon size changes.
+    if (resized)
+        cleanUp();
+    else
+        applyArrangement();
 }
 bool DesktopItems::arrange(const QString &order)
 {
@@ -1085,7 +1177,7 @@ const DesktopItems::Entry *DesktopItems::externalDropEntry(QPoint point) const
     if (m_displayLayout && !acceptsPoint(point.x(), point.y()))
         return nullptr;
     for (auto it = m_entries.crbegin(); it != m_entries.crend(); ++it)
-        if (QRect(position(*it), QSize(itemWidth, itemHeight)).contains(point) &&
+        if (QRect(position(*it), QSize(m_itemWidth, m_itemHeight)).contains(point) &&
             (it->kind == "trash" || m_operations.readableDirectory(it->path)))
             return &*it;
     return nullptr;
@@ -1269,9 +1361,9 @@ bool DesktopItems::startOperation(Operation operation, QStringList paths, QStrin
                         {
                             m_positions[entry.key] = {
                                 std::clamp(point.x() - 50, 0,
-                                           std::max(0, m_viewport.width() - itemWidth)),
+                                           std::max(0, m_viewport.width() - m_itemWidth)),
                                 std::clamp(point.y() - 20, topMargin,
-                                           std::max(topMargin, m_viewport.height() - itemHeight))};
+                                           std::max(topMargin, m_viewport.height() - m_itemHeight))};
                             landed.insert(entry.key);
                             point += QPoint(20, 20);
                         }

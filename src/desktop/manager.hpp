@@ -2,6 +2,7 @@
 #include "energy_settings.hpp"
 #include "print_service.hpp"
 #include "finder/menu_shortcuts.hpp"
+#include "finder/finder_preferences.hpp"
 #include "sticky_notes.hpp"
 #include "input_settings.hpp"
 #include "interface_sounds.hpp"
@@ -271,6 +272,8 @@ class NativeManager final : public QAbstractListModel
     Q_PROPERTY(QObject *energy READ energy CONSTANT)
     // The menu commands' keys, 9.2.2's or the user's (MenuShortcuts; Keyboard ▸ Menu Shortcuts…).
     Q_PROPERTY(QObject *menuShortcuts READ menuShortcuts CONSTANT)
+    // Edit ▸ Preferences… and Help ▸ Show Balloons, shared with Finder windows (finder-preferences.json).
+    Q_PROPERTY(QObject *finderPreferences READ finderPreferences CONSTANT)
     // File ▸ Print, Page Setup… and Print Desktop… (PrintService, to the Printer Selector's printer).
     Q_PROPERTY(QObject *printing READ printing CONSTANT)
     // Sticky Notes on the desktop (StickyNotes).
@@ -406,6 +409,7 @@ class NativeManager final : public QAbstractListModel
     QObject *input() const;
     QObject *energy() const;
     QObject *menuShortcuts() const;
+    QObject *finderPreferences() const { return m_finderPreferences; }
     QObject *stickies() const;
     QObject *notePad() const;
     QObject *scrapbook() const;
@@ -825,6 +829,7 @@ class NativeManager final : public QAbstractListModel
     InputSettings *m_input = nullptr;
     EnergySettings *m_energy = nullptr;
     MenuShortcuts *m_menuShortcuts = nullptr;
+    FinderPreferences *m_finderPreferences = nullptr;
     StickyNotes *m_stickies = nullptr;
     NotePad *m_notePad = nullptr;
     Scrapbook *m_scrapbook = nullptr;

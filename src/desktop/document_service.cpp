@@ -87,7 +87,7 @@ bool DesktopDocumentService::OpenSherlock()
 }
 bool DesktopDocumentService::FinderCommand(QString command)
 {
-    if (!ownedPeerPid("frankenstein-finder") || !QStringList{"search-internet", "page-setup", "help"}.contains(command))
+    if (!ownedPeerPid("frankenstein-finder") || !QStringList{"search-internet", "page-setup", "help", "finder-preferences"}.contains(command))
         return false;
     QTimer::singleShot(0, m_manager, [manager = m_manager, command] { emit manager->controlPanelRequested(command); });
     return true;

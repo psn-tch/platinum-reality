@@ -34,6 +34,11 @@ class DesktopItems final : public QAbstractListModel
     Q_PROPERTY(QRect selectionRect READ selectionRect NOTIFY selectionAreaChanged)
     // Whether Trash holds anything (the Finder can trash too); the Trash icon shows it.
     Q_PROPERTY(bool trashFull READ trashFull NOTIFY trashChanged)
+    // View Options (the desktop's or the Standard icon view): "none", "grid" (always snap to grid) or
+    // "keep" (keep arranged by keepBy); and each icon's cell, small icons having their name beside them.
+    Q_PROPERTY(QString arrangement READ arrangement NOTIFY arrangementChanged)
+    Q_PROPERTY(QString keepBy READ keepBy NOTIFY arrangementChanged)
+    Q_PROPERTY(QSize itemSize READ itemSize NOTIFY arrangementChanged)
   public:
     enum Role
     {
@@ -121,6 +126,12 @@ class DesktopItems final : public QAbstractListModel
     Q_INVOKABLE bool makeAliasSelected();
     // View ▸ Arrange: Clean Up in this order ("name", "modified", "created", "size", "kind", "label").
     Q_INVOKABLE bool arrange(const QString &order);
+    Q_INVOKABLE void setArrangement(const QString &arrangement, const QString &keepBy);
+    // spacing "tight" or "wide"; iconSize "small" or "large".
+    Q_INVOKABLE void setGrid(const QString &spacing, const QString &iconSize);
+    QString arrangement() const { return m_arrangement; }
+    QString keepBy() const { return m_keepBy; }
+    QSize itemSize() const { return {m_itemWidth, m_itemHeight}; }
     // Selects the desktop item at this path; false when it isn't on the desktop.
     Q_INVOKABLE bool selectPath(const QString &path);
     // File ▸ Print Desktop…: each item's {name, modified, size, kind}, by name, and the
@@ -166,6 +177,7 @@ class DesktopItems final : public QAbstractListModel
     void dragChanged();
     void selectionAreaChanged();
     void trashChanged();
+    void arrangementChanged();
 
   private:
     struct Entry
@@ -176,7 +188,9 @@ class DesktopItems final : public QAbstractListModel
     QPoint position(const Entry &entry) const;
     static bool trustedLauncher(const QFileInfo &file);
     QVector<QRect> placementAreas() const;
-    QPoint fittedPosition(QPoint requested, QSize footprint = {100, 76}) const;
+    QPoint fittedPosition(QPoint requested, QSize footprint = {}) const;
+    QPoint snapped(QPoint point) const;
+    void applyArrangement();
     void settlePlacement(const QSet<QString> &keys);
     const Entry *dropEntry(int x, int y) const;
     const Entry *externalDropEntry(QPoint point) const;
@@ -208,6 +222,8 @@ class DesktopItems final : public QAbstractListModel
     bool m_trashFull = false;
     QTimer m_refresh;
     QSize m_viewport{1120, 760};
+    QString m_arrangement = "none", m_keepBy = "name";
+    int m_pitchX = 104, m_pitchY = 82, m_itemWidth = 100, m_itemHeight = 76;
     bool m_busy = false;
     QString m_operationStatus;
     qulonglong m_selectionEpoch = 0;

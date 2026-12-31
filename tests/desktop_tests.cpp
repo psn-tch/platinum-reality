@@ -24,6 +24,7 @@
 #include "desktop/camera_switch.hpp"
 #include "desktop/startup_disk.hpp"
 #include "desktop/erase_disk.hpp"
+#include "finder/finder_preferences.hpp"
 #include "desktop/speech.hpp"
 #include "desktop/locations.hpp"
 #include "desktop/system_sounds.hpp"
@@ -3616,6 +3617,157 @@ class DesktopTests : public QObject
         QTRY_VERIFY((empty = item("menu-key-Empty Trash…")));
         QCOMPARE(empty->property("key").toString(), QString("⇧⌘⌫"));
         QCOMPARE(empty->parentItem()->width() - (empty->x() + empty->width()), column);
+    }
+    // Edit ▸ Preferences…, View ▸ View Options… and Help ▸ Show Balloons (Lily Hewitt, 2026-12-31), as her 9.2.2
+    // VM's Finder: the three tabs; Simple Finder's short menus without keys; the desktop kept arranged by size,
+    // then in small icons; labels named Essential, Hot… until renamed.
+    void finderPreferencesAndViewOptionsFollow922()
+    {
+        QTemporaryDir root;
+        QQuickView view;
+        view.resize(1120, 760);
+        NativeManager manager(nullptr, &view, root.path(), root.path() + "/profile", {});
+        auto *items = qobject_cast<DesktopItems *>(manager.desktopItems());
+        auto *preferences = qobject_cast<FinderPreferences *>(manager.finderPreferences());
+        QVERIFY(items && preferences);
+        {
+            QFile big(items->directory() + "/Big.txt"), small(items->directory() + "/Small.txt");
+            QVERIFY(big.open(QIODevice::WriteOnly) && big.write(QByteArray(4096, 'b')) == 4096);
+            QVERIFY(small.open(QIODevice::WriteOnly) && small.write("s") == 1);
+        }
+        items->refresh();
+        const auto rowOf = [&](const QString &name)
+        {
+            for (int r = 0; r < items->rowCount(); ++r)
+                if (items->data(items->index(r), DesktopItems::NameRole).toString() == name)
+                    return r;
+            return -1;
+        };
+        const auto at = [&](const QString &name)
+        {
+            const auto index = items->index(rowOf(name));
+            return QPoint(items->data(index, DesktopItems::XRole).toInt(), items->data(index, DesktopItems::YRole).toInt());
+        };
+        view.rootContext()->setContextProperty("manager", &manager);
+        view.setSource(QUrl("qrc:/desktop/src/desktop/Desktop.qml"));
+        QVERIFY(view.status() != QQuickView::Error);
+        const auto clearView = qScopeGuard([&] { view.setSource({}); });
+        view.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&view));
+        auto *desktop = view.rootObject();
+        desktop->forceActiveFocus();
+        const auto rows = [&](int index)
+        {
+            QVariant entries;
+            QMetaObject::invokeMethod(desktop, "shellMenuEntries", Q_RETURN_ARG(QVariant, entries), Q_ARG(QVariant, index));
+            QStringList result;
+            for (const auto &entry : entries.value<QJSValue>().toVariant().toList())
+            {
+                const auto map = entry.toMap();
+                result << (map.value("separator").toBool() ? QString("-")
+                                                           : map.value("text").toString() + "\t" + map.value("key").toString());
+            }
+            return result;
+        };
+        const auto run = [&](const char *action)
+        { QVERIFY(QMetaObject::invokeMethod(desktop, "dispatchShellCommand", Q_ARG(QVariant, action), Q_ARG(QVariant, QVariant()))); };
+        const auto artifacts = QCoreApplication::applicationDirPath() + "/artifacts/";
+
+        // Preferences: its three tabs.
+        QCOMPARE(preferences->labelNames(), (QStringList{"Essential", "Hot", "In Progress", "Cool", "Personal", "Project 1", "Project 2"}));
+        auto *window = desktop->findChild<QObject *>("finder-preferences-window");
+        QVERIFY(window);
+        run("finder-preferences");
+        QTRY_VERIFY(window->property("visible").toBool());
+        const char *tabs[] = {"general", "views", "labels"};
+        for (int tab = 0; tab < 3; ++tab)
+        {
+            window->setProperty("tab", tab);
+            QTest::qWait(50);
+            QVERIFY(view.grabWindow().save(artifacts + "finder-preferences-" + tabs[tab] + ".png"));
+        }
+        window->setProperty("tab", 1);
+        window->setProperty("viewKind", "list");
+        QTest::qWait(50);
+        QVERIFY(view.grabWindow().save(artifacts + "finder-preferences-views-list.png"));
+        QVERIFY(QMetaObject::invokeMethod(window, "close"));
+
+        // Labels: 9.2.2's names, then the user's.
+        items->select(items->data(items->index(rowOf("Small.txt")), DesktopItems::KeyRole).toString());
+        const auto labelTexts = [&]
+        {
+            QVariant entries;
+            QMetaObject::invokeMethod(desktop, "labelEntries", Q_RETURN_ARG(QVariant, entries));
+            QStringList names;
+            for (const auto &entry : entries.value<QJSValue>().toVariant().toList())
+                if (!entry.toMap().value("separator").toBool())
+                    names << entry.toMap().value("text").toString();
+            return names;
+        };
+        QCOMPARE(labelTexts(), (QStringList{"None", "Essential", "Hot", "In Progress", "Cool", "Personal", "Project 1", "Project 2"}));
+        preferences->setLabelName(2, "  Urgent  ");
+        QCOMPARE(labelTexts().at(2), QString("Urgent"));
+
+        // Simple Finder: 9.2.2's shorter menus, and no keys in them or working.
+        preferences->setSimpleFinder(true);
+        QCOMPARE(rows(1), (QStringList{"New Folder\t", "Open\t", "Close Window\t", "-", "Duplicate\t", "-", "Find…\t", "Search Internet…\t"}));
+        QCOMPARE(rows(2), (QStringList{"Cut\t", "Copy\t", "Paste\t", "-", "Preferences…\t"}));
+        QCOMPARE(rows(3), (QStringList{"as Icons\t", "as Buttons\t", "as List\t"}));
+        QCOMPARE(rows(5), (QStringList{"Empty Trash…\t", "-", "Eject\t", "-", "Log Out\t"}));
+        auto *nameDialog = desktop->findChild<QObject *>("desktop-name-dialog");
+        QVERIFY(nameDialog);
+        desktop->forceActiveFocus();
+        QTest::keyClick(&view, Qt::Key_N, Qt::MetaModifier);
+        QTest::qWait(100);
+        QVERIFY(!nameDialog->property("opened").toBool());
+        preferences->setSimpleFinder(false);
+        QCOMPARE(rows(1).first(), QString("New Folder\t⌘N"));
+
+        // Balloons: the item says what choosing it will do.
+        QCOMPARE(rows(6).at(1), QString("Show Balloons\t"));
+        run("show-balloons");
+        QVERIFY(preferences->balloons());
+        QCOMPARE(rows(6).at(1), QString("Hide Balloons\t"));
+        run("show-balloons");
+        QVERIFY(!preferences->balloons());
+
+        // The desktop's View Options: kept arranged by size (the largest first), then small icons.
+        auto *options = desktop->findChild<QObject *>("desktop-view-options");
+        QVERIFY(options);
+        run("view-options");
+        QTRY_VERIFY(options->property("opened").toBool());
+        QVERIFY(options->property("standard").toBool());
+        QTest::qWait(150);
+        QVERIFY(view.grabWindow().save(artifacts + "desktop-view-options.png"));
+        options->setProperty("options", QVariantMap{{"arrangement", "keep"}, {"keepBy", "size"}, {"size", "large"}});
+        options->setProperty("standard", false);
+        QVERIFY(QMetaObject::invokeMethod(options, "accept"));
+        QTRY_COMPARE(items->arrangement(), QString("keep"));
+        QCOMPARE(items->keepBy(), QString("size"));
+        QCOMPARE(preferences->desktopView().value("standard").toBool(), false);
+        const auto big = at("Big.txt"), small = at("Small.txt");
+        QVERIFY2(big.x() > small.x() || (big.x() == small.x() && big.y() < small.y()),
+                 qPrintable(QString("%1,%2 %3,%4").arg(big.x()).arg(big.y()).arg(small.x()).arg(small.y())));
+        // An icon moved by hand goes back into the order.
+        items->select(items->data(items->index(rowOf("Small.txt")), DesktopItems::KeyRole).toString());
+        items->beginDrag();
+        items->moveSelected(-400, 200);
+        items->finishDrag(300, 500);
+        QCOMPARE(at("Small.txt"), small);
+        preferences->setDesktopView({{"arrangement", "keep"}, {"keepBy", "size"}, {"size", "small"}});
+        QTRY_COMPARE(items->itemSize(), QSize(164, 20));
+        QTest::qWait(50);
+        QVERIFY(view.grabWindow().save(artifacts + "desktop-small-icons.png"));
+        preferences->setGridSpacing("tight");
+        QTRY_COMPARE(items->itemSize(), QSize(132, 20));
+        preferences->setDesktopStandard();
+        QTRY_COMPARE(items->itemSize(), QSize(100, 76));
+        QCOMPARE(items->arrangement(), QString("none"));
+        // Saved for the next session, and for Finder windows.
+        FinderPreferences again(root.path() + "/profile");
+        QCOMPARE(again.gridSpacing(), QString("tight"));
+        QCOMPARE(again.labelNames().at(1), QString("Urgent"));
+        QVERIFY(again.desktopView().value("standard").toBool());
     }
     void desktopMenusFollow922AndShowTheUsersKeys()
     {
