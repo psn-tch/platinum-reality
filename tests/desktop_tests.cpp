@@ -5678,6 +5678,16 @@ class DesktopTests : public QObject
         QVERIFY(panel);
         QTRY_VERIFY(panel->property("opened").toBool());
         QCOMPARE(text("control-panels-heading"), QString("Date & Time"));
+        // Only the panel on screen sets the page's height: Date & Time fits, so no scroll bar.
+        auto *page = visualItem(view.contentItem(), "control-panels-page");
+        QVERIFY(page);
+        auto *dateTime = qobject_cast<QQuickItem *>(panel);
+        QVERIFY(dateTime);
+        QTRY_COMPARE(page->property("contentHeight").toReal(), dateTime->y() + dateTime->height() + 8);
+        QVERIFY(page->property("contentHeight").toReal() <= page->height());
+        auto *scrollBar = view.rootObject()->findChild<QQuickItem *>("control-panels-scroll-bar");
+        QVERIFY(scrollBar);
+        QVERIFY(!scrollBar->isVisible());
         QVERIFY(text("date-time-today").contains(QString::number(QDate::currentDate().year())));
         QVERIFY(text("date-time-zone").startsWith("Time zone: "));
         // The calendar pages by month.

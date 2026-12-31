@@ -199,10 +199,14 @@ FocusScope {
             objectName: "control-panels-page"
             x: 0; y: heading.height + 16; width: parent.width - 14; height: parent.height - y
             clip: true
-            contentWidth: width; contentHeight: stack.childrenRect.height + 8
+            // The panel on screen only: stack.childrenRect counted the hidden panels too, so the
+            // scroll bar showed on every panel (found 2026-12-31).
+            contentWidth: width
+            contentHeight: (window.currentPanel ? window.currentPanel.y + window.currentPanel.height : 0) + 8
             boundsBehavior: Flickable.StopAtBounds
             // Only when the panel is taller than the window.
             ScrollBar.vertical: PlatinumScrollBar {
+                objectName: "control-panels-scroll-bar"
                 parent: page; x: page.width - width; y: contents.y; height: contents.height
                 visible: contents.contentHeight > contents.height
             }
