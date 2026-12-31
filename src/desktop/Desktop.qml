@@ -1340,8 +1340,9 @@ Rectangle {
     // The ⌘ column: it starts 38 px from the menu's right edge, as 9.2.2 draws keys.
     readonly property int menuKeyColumn: 38
     // A key as 9.2.2 lays it out: its modifiers (⌃⌥⇧⌘) end where the key itself starts.
-    // 9.2.2's shift arrow in menus, dot for dot (its fonts have no ⇧): [x, y, opacity] on a 12x9 grid.
-    readonly property var menuShiftGlyph: [[5,0,0.67],[6,0,0.67],[4,1,0.67],[5,1,0.86],[6,1,0.86],[7,1,0.67],[3,2,0.67],[4,2,0.86],[5,2,0.07],[6,2,0.07],[7,2,0.8],[8,2,0.67],[2,3,0.67],[3,3,0.67],[8,3,0.67],[9,3,0.67],[1,4,0.67],[2,4,0.67],[9,4,0.67],[10,4,0.67],[0,5,0.67],[1,5,1.0],[2,5,1.0],[3,5,1.0],[8,5,1.0],[9,5,1.0],[10,5,1.0],[11,5,0.67],[3,6,1.0],[8,6,1.0],[3,7,1.0],[8,7,1.0],[3,8,1.0],[4,8,1.0],[5,8,1.0],[6,8,1.0],[7,8,1.0],[8,8,1.0]]
+    // A hollow shift arrow, as large and placed as 9.2.2's in its menus (12x9; the font has no ⇧):
+    // [x, y, opacity]. Our own drawing, not Apple's pixels.
+    readonly property var menuShiftGlyph: [[5,0,1],[6,0,1],[4,1,1],[7,1,1],[3,2,1],[8,2,1],[2,3,1],[9,3,1],[1,4,1],[10,4,1],[0,5,1],[1,5,1],[2,5,1],[3,5,1],[8,5,1],[9,5,1],[10,5,1],[11,5,1],[3,6,1],[8,6,1],[3,7,1],[8,7,1],[3,8,1],[4,8,1],[5,8,1],[6,8,1],[7,8,1],[8,8,1]]
     // How wide a key's modifiers draw: the ⇧ is the 12 px arrow and 2 px of space; the rest are the font's.
     function menuModifiersWidth(modifiers) {
         let width=0
