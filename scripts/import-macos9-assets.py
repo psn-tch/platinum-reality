@@ -55,7 +55,7 @@ STRIP_ICONS = {'Sound Volume': (256, 'sound'), 'SoundSource Strip': (669, 'sound
 PANELS = 'System Folder/Control Panels'
 # Our control panels with a 9.2.2 counterpart: panel id (ControlPanelsWindow.qml) -> the control panel's
 # file. Network is closest to TCP/IP; Fingerprints, Bluetooth and Handheld have none and keep our drawings.
-PANEL_ICONS = {'apple-menu-options': 'Apple Menu Options', 'control-strip': 'Control Strip',
+PANEL_ICONS = {'appearance': 'Appearance', 'apple-menu-options': 'Apple Menu Options', 'control-strip': 'Control Strip',
                'date-time': 'Date & Time', 'energy': 'Energy Saver', 'extensions-manager': 'Extensions Manager',
                'file-exchange': 'File Exchange', 'general': 'General Controls', 'keyboard': 'Keyboard',
                'location-manager': 'Location Manager', 'memory': 'Memory', 'monitors': 'Monitors',
@@ -64,6 +64,14 @@ PANEL_ICONS = {'apple-menu-options': 'Apple Menu Options', 'control-strip': 'Con
 # The file kinds of a control panel, preferred in this order when its bundle lists several (Control
 # Strip's also has an 'appe'): Mac OS 9's control panel applications, then the older 'cdev's.
 PANEL_KINDS = (b'APPC', b'cdev')
+# The Apple menu's items that are 9.2.2 applications of their own: the icon's name (the desktop's
+# applicationIcon) -> the application's file name. Looked for anywhere on the disk, nearest the top
+# first: Apple Menu Items mostly holds aliases, which have no bundle and so no icon of their own.
+APPLE_MENU_ICONS = {'calculator': 'Calculator', 'key-caps': 'Key Caps', 'note-pad': 'Note Pad',
+                    'scrapbook': 'Scrapbook', 'stickies': 'Stickies', 'sherlock': 'Sherlock 2',
+                    'system-profiler': 'Apple System Profiler', 'chooser': 'Chooser'}
+# Calculator and Chooser are desk accessories ('dfil') in 9.2.2's Apple Menu Items.
+APPLICATION_KINDS = (b'APPL', b'APPD', b'appe', b'dfil')
 MAX_PICTURE_BYTES = 16 * 1024 * 1024
 # Standard icon resource IDs (Icons.h) and the names the desktop looks for.
 ICONS = {-4000: 'document', -3999: 'folder', -3997: 'folder-open', -3996: 'application',
@@ -568,6 +576,7 @@ def extract_forks(source, work):
     panels = {f'{root}/{PANELS}/{spelling}': name for name in PANEL_ICONS.values() for spelling in spellings(name)}
     got = volume.forks(list(panels), True)
     found['panels'] = {panels[path]: data for path, data in got.items()}
+    found['applications'] = applications(volume, root)
     # Desktop pictures: data forks one folder deep (<Collection>/<Name>), JPEG only.
     base = f'{root}/{PICTURES}/'
     pictures = [p for p in volume.files if p.startswith(base) and p[len(base):].count('/') == 1]
@@ -580,6 +589,21 @@ def extract_forks(source, work):
 
 
 IMAGE_SUFFIXES = {'.iso', '.toast', '.cdr', '.img', '.dsk', '.hfv', '.hfs', '.dmg', '.qcow2', '.raw', '.image'}
+
+
+def applications(volume, root, limit=64):
+    """{application name: resource fork} for APPLE_MENU_ICONS: the first copy, nearest the top of the
+    disk, whose bundle gives the Finder an application icon (an alias's doesn't)."""
+    names = {spelling: name for name in APPLE_MENU_ICONS.values() for spelling in spellings(name)}
+    candidates = sorted((p for p in volume.files if p.startswith(root + '/') and p.rsplit('/', 1)[-1] in names
+                         and p.count('/') <= 6), key=lambda p: (p.count('/'), p))[:limit]
+    got = volume.forks(candidates, True)
+    found = {}
+    for path in candidates:
+        name, data = names[path.rsplit('/', 1)[-1]], got.get(path)
+        if data and name not in found and finder_icon(data, APPLICATION_KINDS) is not None:
+            found[name] = data
+    return found
 
 
 def find_sources(roots, depth=4, limit=60):
@@ -749,6 +773,20 @@ def main():
             else:
                 kept += 1
     close('Control Panel icons')
+    for asset, file in APPLE_MENU_ICONS.items():
+        fork = forks.get('applications', {}).get(file)
+        identity = finder_icon(fork, APPLICATION_KINDS) if fork else None
+        for size, suffix in ((32, ''), (16, '-16')):
+            pixels = identity is not None and classic_icon(fork, identity, size)
+            if not pixels:
+                skipped += 1
+                continue
+            icons.mkdir(parents=True, exist_ok=True)
+            if write(icons / f'{asset}{suffix}.png', png(size, size, pixels), options.replace):
+                written += 1
+            else:
+                kept += 1
+    close('Apple menu icons')
     cursors = {identity: data for identity, _, data in resources(forks[SYSTEM], b'CURS')}
     animations = {identity: data for identity, _, data in resources(forks[SYSTEM], b'acur')}
     theme = options.assets.expanduser() / 'cursors' / CURSOR_THEME

@@ -203,6 +203,27 @@ class ImporterTests(unittest.TestCase):
         # Each panel id is one the Control Panels window can ask for (lowercase words and hyphens).
         self.assertTrue(all(re.fullmatch('[a-z-]+', panel) for panel in importer.PANEL_ICONS))
 
+    def test_apple_menu_icons_come_from_the_application_not_its_alias(self):
+        # Apple Menu Items holds an alias (no bundle, so no icon); the application elsewhere has one.
+        bundle = struct.pack('>4shH', b'calc', 0, 1)
+        bundle += struct.pack('>4sH', b'ICN#', 0) + struct.pack('>hh', 0, 128)
+        bundle += struct.pack('>4sH', b'FREF', 0) + struct.pack('>hh', 0, 128)
+        application = forks({b'BNDL': [(128, '', bundle)], b'FREF': [(128, '', b'APPL' + struct.pack('>h', 0) + b'\0')]})
+        alias = forks({b'alis': [(0, '', b'alias')]})
+
+        class Volume:
+            files = {'Disk/Calculator', 'Disk/Applications/Calculator', 'Disk/System Folder/System', 'Disk/Read Me'}
+            def forks(self, wanted, resource):
+                assert resource
+                return {path: {'Disk/Calculator': alias, 'Disk/Applications/Calculator': application}[path]
+                        for path in wanted if path in ('Disk/Calculator', 'Disk/Applications/Calculator')}
+
+        found = importer.applications(Volume(), 'Disk')
+        self.assertEqual(list(found), ['Calculator'])
+        self.assertIs(found['Calculator'], application)
+        self.assertEqual(importer.finder_icon(found['Calculator'], importer.APPLICATION_KINDS), 128)
+        self.assertTrue(all(re.fullmatch('[a-z-]+', asset) for asset in importer.APPLE_MENU_ICONS))
+
     def test_the_alert_icons_are_imported_by_name(self):
         # Alerts look for alert-stop.png and its neighbours (PlatinumStyle::standardIcon).
         self.assertEqual(importer.ICONS[-3822], 'alert-stop')

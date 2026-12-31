@@ -1732,11 +1732,28 @@ QUrl NativeManager::applicationIcon(QString identity, int size) const
         {"shell:sound", {"sound", "preferences-desktop-sound"}},
         {"shell:startup-disk", {"startup-disk", "drive-harddisk"}},
         {"shell:speech", {"speech", "preferences-desktop-text-to-speech"}},
-        {"shell:location-manager", {"location-manager", "preferences-system-network"}}
+        {"shell:location-manager", {"location-manager", "preferences-system-network"}},
+        {"shell:sherlock", {"sherlock", "system-search"}},
+        {"shell:system-profiler", {"system-profiler", "computer"}}
     };
+    // A control panel's own 9.2.2 icon, as the Asset Importer keeps it for the Control Panels window
+    // (icons/control-panels/<panel>.png), comes before any other of that name.
+    static const QMap<QString, QString> panels{
+        {"shell:appearance", "appearance"}, {"shell:apple-menu-options", "apple-menu-options"},
+        {"shell:control-strip-panel", "control-strip"}, {"shell:date-time", "date-time"}, {"shell:energy", "energy"},
+        {"shell:extensions-manager", "extensions-manager"}, {"shell:file-exchange", "file-exchange"},
+        {"shell:keyboard", "keyboard"}, {"shell:location-manager", "location-manager"}, {"shell:memory", "memory"},
+        {"shell:monitors", "monitors"}, {"shell:mouse", "mouse"}, {"shell:network", "network"},
+        {"shell:numbers", "numbers"}, {"shell:sound", "sound"}, {"shell:speech", "speech"},
+        {"shell:startup-disk", "startup-disk"}, {"shell:text", "text"}};
     QImage image;
     const auto known = classic.constFind(identity);
-    if (known != classic.cend()) {
+    if (const auto panel = panels.constFind(identity); panel != panels.cend()) {
+        const auto base = m_personalAssets + "/icons/control-panels/" + *panel;
+        if (size == 16) image = IconStore::resolve(base + "-16.png", size);
+        if (image.isNull()) image = IconStore::resolve(base + ".png", size);
+    }
+    if (image.isNull() && known != classic.cend()) {
         const auto base = m_personalAssets + "/icons/" + known->first;
         if (size == 16) image = IconStore::resolve(base + "-16.png", size);
         if (image.isNull()) image = IconStore::resolve(base + ".png", size);
