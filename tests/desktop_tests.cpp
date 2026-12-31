@@ -1,5 +1,6 @@
 #include <QDateTime>
 #include <QCursor>
+#include "desktop/print_service.hpp"
 #include "finder/menu_shortcuts.hpp"
 #include "applications/application_catalog.hpp"
 #include "desktop/appearance_settings.hpp"
@@ -5236,6 +5237,74 @@ class DesktopTests : public QObject
                                           Q_ARG(QVariant, QString("camera-off")), Q_ARG(QVariant, QString())));
         QTRY_VERIFY(!camera->changing());
         QCOMPARE(entries().at(3), QString("Could not turn off Logitech Camera. (dim)"));
+    }
+    // File ▸ Print, Page Setup… and Print Desktop… through a stand-in lp that records its arguments.
+    void printingSendsDocumentsAndTheDesktopListToTheDefaultPrinter()
+    {
+        QTemporaryDir root;
+        QVERIFY(root.isValid());
+        const auto script = [&](const QString &name, const QByteArray &body) {
+            QFile file(root.filePath(name));
+            QVERIFY(file.open(QIODevice::WriteOnly));
+            file.write("#!/bin/sh\n" + body);
+            file.close();
+            file.setPermissions(file.permissions() | QFileDevice::ExeOwner);
+        };
+        script("lpstat", "if [ \"$1\" = -e ]; then printf 'Laser\\n'; else printf 'system default destination: Laser\\n'; fi\n");
+        script("lpoptions", "exit 0\n");
+        // One line per argument; the job's file (the last argument) is kept to look at.
+        script("lp", ("n=$(ls " + root.filePath("jobs") + " | wc -l); mkdir -p " + root.filePath("jobs") + "/$n; "
+                      "for a in \"$@\"; do printf '%s\\n' \"$a\"; done > " + root.filePath("jobs") + "/$n/arguments; "
+                      "for a in \"$@\"; do last=\"$a\"; done; cp -- \"$last\" " + root.filePath("jobs") + "/$n/file\n").toUtf8());
+        QVERIFY(QDir(root.path()).mkpath("jobs"));
+        PrinterSelector printers(root.filePath("lpstat"), root.filePath("lpoptions"));
+        printers.refresh();
+        QTRY_COMPARE(printers.printers().size(), 1);
+        const auto profile = root.filePath("profile");
+        PrintService printing(profile, &printers, root.filePath("lp"));
+        QVERIFY(printing.available());
+        QVERIFY(!PrintService(profile, &printers, root.filePath("no-lp")).available());
+
+        // Page Setup: kept in the profile, and every job gets it.
+        QVERIFY(!printing.setPageSetup("Napkin", "portrait", 100));
+        QVERIFY(!printing.setPageSetup("A4", "sideways", 100));
+        QVERIFY(!printing.setPageSetup("A4", "portrait", 401));
+        QVERIFY(printing.setPageSetup("A4", "landscape", 80));
+        QCOMPARE(printing.options(), (QStringList{"-o", "media=A4", "-o", "orientation-requested=4", "-o", "scaling=80"}));
+        PrintService later(profile, &printers, root.filePath("lp"));
+        QCOMPARE(later.paper(), QString("A4"));
+        QCOMPARE(later.orientation(), QString("landscape"));
+        QCOMPARE(later.scale(), 80);
+
+        // A document whose name looks like an option is still a file: it comes after "--".
+        const auto document = root.filePath("-o media=Napkin.txt");
+        {
+            QFile file(document);
+            QVERIFY(file.open(QIODevice::WriteOnly) && file.write("hello printer") == 13);
+        }
+        QSignalSpy printed(&printing, &PrintService::printed);
+        QVERIFY(printing.printFiles({document}));
+        QTRY_COMPARE(printed.count(), 1);
+        QCOMPARE(printed.first().first().toString(), QString("-o media=Napkin.txt"));
+        const auto read = [&](const QString &path) { QFile f(path); return f.open(QIODevice::ReadOnly) ? f.readAll() : QByteArray(); };
+        auto arguments = QString::fromUtf8(read(root.filePath("jobs/0/arguments"))).split('\n', Qt::SkipEmptyParts);
+        QCOMPARE(arguments, (QStringList{"-o", "media=A4", "-o", "orientation-requested=4", "-o", "scaling=80",
+                                         "-t", "-o media=Napkin.txt", "--", QFileInfo(document).absoluteFilePath()}));
+        QCOMPARE(read(root.filePath("jobs/0/file")), QByteArray("hello printer"));
+        // A folder isn't a document.
+        QSignalSpy failed(&printing, &PrintService::errorOccurred);
+        QVERIFY(!printing.printFiles({root.filePath("jobs")}));
+        QCOMPARE(failed.count(), 1);
+
+        // Print Desktop…: a PDF page with the list, removed once lp has it.
+        QVERIFY(printing.printListing("Desktop", "2 items, 1 GB available",
+                                      {QVariantMap{{"name", "Notes"}, {"modified", "12/31/26"}, {"size", "4K"}, {"kind", "Plain text document"}},
+                                       QVariantMap{{"name", "Trash"}, {"modified", "--"}, {"size", "--"}, {"kind", "Trash"}}}));
+        QTRY_COMPARE(printed.count(), 2);
+        arguments = QString::fromUtf8(read(root.filePath("jobs/1/arguments"))).split('\n', Qt::SkipEmptyParts);
+        QCOMPARE(arguments.mid(arguments.size() - 4, 3), (QStringList{"-t", "Desktop", "--"}));
+        QVERIFY(read(root.filePath("jobs/1/file")).startsWith("%PDF"));
+        QVERIFY(!QFile::exists(arguments.last()));
     }
     // The Printer Selector module (9.2.2's: desktop printers, the default checked, "No Desktop
     // Printers" without any) over stand-in lpstat/lpoptions that keep the default in a file.

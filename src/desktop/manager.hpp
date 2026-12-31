@@ -1,5 +1,6 @@
 #pragma once
 #include "energy_settings.hpp"
+#include "print_service.hpp"
 #include "finder/menu_shortcuts.hpp"
 #include "sticky_notes.hpp"
 #include "input_settings.hpp"
@@ -269,6 +270,8 @@ class NativeManager final : public QAbstractListModel
     Q_PROPERTY(QObject *energy READ energy CONSTANT)
     // The menu commands' keys, 9.2.2's or the user's (MenuShortcuts; Keyboard ▸ Menu Shortcuts…).
     Q_PROPERTY(QObject *menuShortcuts READ menuShortcuts CONSTANT)
+    // File ▸ Print, Page Setup… and Print Desktop… (PrintService, to the Printer Selector's printer).
+    Q_PROPERTY(QObject *printing READ printing CONSTANT)
     // Sticky Notes on the desktop (StickyNotes).
     Q_PROPERTY(QObject *stickies READ stickies CONSTANT)
     // Note Pad's eight pages (NotePad).
@@ -408,6 +411,7 @@ class NativeManager final : public QAbstractListModel
     QObject *assetImporter() const { return m_assetImporter; }
     QObject *softwareUpdate() const { return m_softwareUpdate; }
     QObject *printers() const { return m_printers; }
+    QObject *printing() const;
     QObject *keychains() const { return m_keychains; }
     QObject *audio() const { return m_audio; }
     QObject *bluetooth() const { return m_bluetooth; }
@@ -825,6 +829,7 @@ class NativeManager final : public QAbstractListModel
     QObject *m_assetImporter = nullptr;
     QObject *m_softwareUpdate = nullptr;
     QObject *m_printers = nullptr;
+    PrintService *m_printing = nullptr;
     QObject *m_keychains = nullptr;
     QObject *m_audio;
     QObject *m_bluetooth;

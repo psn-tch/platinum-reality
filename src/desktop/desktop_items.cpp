@@ -4,6 +4,9 @@
 #include <QProcessEnvironment>
 #include <unistd.h>
 #include <QCollator>
+#include <QLocale>
+#include <QMimeDatabase>
+#include <QStorageInfo>
 #include "finder/file_details.hpp"
 #include <QDirIterator>
 #include <QDir>
@@ -883,6 +886,38 @@ bool DesktopItems::selectPath(const QString &path)
             return true;
         }
     return false;
+}
+QVariantList DesktopItems::listing() const
+{
+    QCollator collator;
+    collator.setCaseSensitivity(Qt::CaseInsensitive);
+    collator.setNumericMode(true);
+    auto entries = m_entries;
+    std::sort(entries.begin(), entries.end(), [&](const Entry &a, const Entry &b) { return collator.compare(a.name, b.name) < 0; });
+    const QMimeDatabase types;
+    QVariantList rows;
+    for (const auto &entry : entries)
+    {
+        const QFileInfo info(entry.path);
+        const auto size = info.isDir() ? QString("--")
+                          : info.size() < 1024 ? QString("%1 bytes").arg(info.size())
+                                               : QLocale().formattedDataSize(info.size(), 1, QLocale::DataSizeTraditionalFormat);
+        const auto kind = entry.kind == "trash" ? QString("Trash") : entry.key.startsWith("drive:") || entry.kind == "volume" ? QString("Disk")
+                          : info.isSymLink() ? QString("Alias") : info.isDir() ? QString("Folder")
+                                             : types.mimeTypeForFile(info).comment();
+        rows.append(QVariantMap{{"name", entry.name},
+                                {"modified", info.exists() ? QLocale().toString(info.lastModified(), QLocale::ShortFormat) : QString("--")},
+                                {"size", size},
+                                {"kind", kind}});
+    }
+    return rows;
+}
+QString DesktopItems::listingSummary() const
+{
+    const QStorageInfo volume(m_directory);
+    const auto count = m_entries.size();
+    return QString("%1 %2, %3 available").arg(count).arg(count == 1 ? "item" : "items")
+        .arg(QLocale().formattedDataSize(volume.bytesAvailable(), 1, QLocale::DataSizeTraditionalFormat));
 }
 QString DesktopItems::selectedAliasTarget() const
 {

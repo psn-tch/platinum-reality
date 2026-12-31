@@ -250,6 +250,8 @@ NativeManager::NativeManager(QWaylandQuickCompositor *c, QQuickView *v, QString 
     // CUPS's own tools; tests name stand-ins.
     m_printers = new PrinterSelector(qEnvironmentVariable("FRANKENSTEIN_LPSTAT", "lpstat"),
                                      qEnvironmentVariable("FRANKENSTEIN_LPOPTIONS", "lpoptions"), this);
+    m_printing = new PrintService(m_profile, m_printers, qEnvironmentVariable("FRANKENSTEIN_LP", "lp"), this);
+    connect(m_printing, &PrintService::errorOccurred, this, &NativeManager::errorOccurred);
     m_keychains = new KeychainService(QDBusConnection::sessionBus(), this);
     // The real battery only in a real session, like sound; tests may name a fake sysfs tree.
     m_battery = new BatteryStatus(qEnvironmentVariable("FRANKENSTEIN_POWER_SUPPLY_ROOT",
@@ -945,6 +947,10 @@ QObject *NativeManager::energy() const
 QObject *NativeManager::menuShortcuts() const
 {
     return m_menuShortcuts;
+}
+QObject *NativeManager::printing() const
+{
+    return m_printing;
 }
 QObject *NativeManager::stickies() const
 {

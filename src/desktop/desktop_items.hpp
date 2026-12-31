@@ -123,6 +123,10 @@ class DesktopItems final : public QAbstractListModel
     Q_INVOKABLE bool arrange(const QString &order);
     // Selects the desktop item at this path; false when it isn't on the desktop.
     Q_INVOKABLE bool selectPath(const QString &path);
+    // File ▸ Print Desktop…: each item's {name, modified, size, kind}, by name, and the
+    // count line ("3 items, 12.4 GB available").
+    Q_INVOKABLE QVariantList listing() const;
+    Q_INVOKABLE QString listingSummary() const;
     // Label ▸: {index, name, color} for each of the seven labels.
     Q_INVOKABLE QVariantList labelChoices() const;
     // The label every selected item has (0 none), or -1 when they differ or nothing is selected.

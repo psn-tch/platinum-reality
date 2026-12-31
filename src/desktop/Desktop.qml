@@ -346,6 +346,9 @@ Rectangle {
         else if(action==="rename")promptName("rename")
         else if(action==="duplicate")desktopFiles.duplicateSelected()
         else if(action==="make-alias")desktopFiles.makeAliasSelected()
+        else if(action==="print")manager.printing.printFiles(desktopFiles.selectedPaths())
+        else if(action==="page-setup")pageSetupDialog.edit()
+        else if(action==="print-desktop")manager.printing.printListing("Desktop",desktopFiles.listingSummary(),desktopFiles.listing())
         else if(action==="show-original")showOriginal()
         else if(action==="arrange")desktopFiles.arrange(applicationId)
         else if(action==="activate-desktop")manager.activateDesktop()
@@ -2822,6 +2825,11 @@ Rectangle {
         }
         onOpened:{nameField.forceActiveFocus();nameField.selectAll()}
         onAccepted:if(operation==="rename")desktopFiles.renameItem(targetKey,nameField.text);else desktopFiles.createFolder(nameField.text)
+    }
+    PageSetupDialog {id:pageSetupDialog;sessionManager:manager;printing:manager.printing}
+    Connections {
+        target:manager.printing
+        function onPrinted(title) { desktop.statusMessage="“"+title+"” was sent to the printer." }
     }
     ShellDialog {
         id:emptyTrashDialog;objectName:"empty-trash-dialog";sessionManager:manager;width:460;title:"Empty Trash"
