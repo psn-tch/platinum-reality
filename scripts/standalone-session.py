@@ -992,6 +992,16 @@ def saved_energy_settings(profile):
     return result
 
 
+def backend_command(config, modules=Path("/sys/module")):
+    """Sway for a physical seat. On NVIDIA's own driver (nvidia_drm loaded) Sway refuses to start
+    without --unsupported-gpu; potato's GTX 970 on nvidia-580xx needed a /usr/local/bin/sway
+    wrapper for 0.58 (Lily Hewitt, 2026-12-31). Nouveau and other drivers start as before."""
+    command = ["sway", "--config", str(config)]
+    if (modules / "nvidia_drm").is_dir():
+        command.insert(1, "--unsupported-gpu")
+    return command
+
+
 def idle_command(lock_command, resume_command, energy=None, backend_ipc=None):
     """swayidle for a physical seat. No lock after idle time (Lily Hewitt, 2026-10-20); sleep, Ctrl+Alt+L
     and loginctl lock-session lock. -C /dev/null: never the user's own swayidle config. Lily Hewitt's has
@@ -1150,7 +1160,7 @@ def run(options):
             (evidence / "lock.txt").open("wb") as lock_log, \
             (evidence / "idle.txt").open("wb") as idle_log:
         try:
-            backend = subprocess.Popen(["sway", "--config", str(config)], env=environment,
+            backend = subprocess.Popen(backend_command(config), env=environment,
                                        stdin=subprocess.DEVNULL, stdout=backend_log,
                                        stderr=subprocess.STDOUT, start_new_session=True)
             state["backend_pid"] = backend.pid

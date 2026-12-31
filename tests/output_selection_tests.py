@@ -782,5 +782,15 @@ class IdleCommandTests(unittest.TestCase):
         self.assertEqual(command[4:], ['before-sleep', 'LOCK', 'after-resume', 'RESUME', 'lock', 'LOCK'])
 
 
+class BackendCommandTests(unittest.TestCase):
+    def test_nvidia_driver_gets_unsupported_gpu(self):
+        with tempfile.TemporaryDirectory() as folder:
+            modules = Path(folder)
+            self.assertEqual(session.backend_command("/c", modules), ["sway", "--config", "/c"])
+            (modules / "nvidia_drm").mkdir()
+            self.assertEqual(session.backend_command("/c", modules),
+                             ["sway", "--unsupported-gpu", "--config", "/c"])
+
+
 if __name__ == '__main__':
     unittest.main()
