@@ -2093,13 +2093,28 @@ def run(options):
                         note(f"game: could not stop what it left running: {error}")
                 finish_restore(game["restore"])
                 result = game["result"]
-                result.update(exit=game["process"].returncode, minutes=round((time.time() - result["started"]) / 60, 1))
+                code = game["process"].returncode
+                # Return to Desktop leaves a mark beside the launcher's control socket.
+                leaving = Path(str(game["control"]) + ".leaving") if game.get("control") else None
+                if leaving and leaving.exists():
+                    result.setdefault("ended", "returned to the desktop")
+                    try:
+                        leaving.unlink()
+                    except OSError:
+                        pass
+                if result.get("ended") and isinstance(code, int) and code < 0:
+                    # Asked to end, and Gamescope died on its way out (a signal: NVIDIA's driver in
+                    # its exit handlers, 2026-12-31): the game ended as asked.
+                    note(f"game: Gamescope stopped with signal {-code} after it was asked to end; not a crash of the game")
+                    result["gamescopeSignal"] = -code
+                    code = 0
+                result.update(exit=code, minutes=round((time.time() - result["started"]) / 60, 1))
                 try:
                     game["restore"]["module"].write_last(display_profile, result)
                     game["restore"]["module"].renew_reopen_note(display_profile)
                 except (OSError, ValueError) as error:
                     note(f"game: could not record the result or renew the reopen note: {error}")
-                note(f"game: ended with {game['process'].returncode} after {result['minutes']} min")
+                note(f"game: ended with {code} after {result['minutes']} min" + (f" ({result['ended']})" if result.get("ended") else ""))
                 state.update(game_mode=False)
                 state.pop("game_pid", None)
                 state.pop("game_profile", None)

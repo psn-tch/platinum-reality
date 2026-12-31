@@ -52,7 +52,12 @@ if sys.argv[1:] == ['--help']:
     sys.exit(0)
 with open({record!r}, 'w') as record:
     json.dump({{'argv': sys.argv[1:], 'environment': dict(os.environ)}}, record)
-sys.exit(subprocess.run(sys.argv[sys.argv.index('--') + 1:]).returncode)
+code = subprocess.run(sys.argv[sys.argv.index('--') + 1:]).returncode
+# As NVIDIA's Gamescope did on 2026-12-31: dies with SIGSEGV on its way out, after the launcher left.
+if os.path.exists({crash!r}):
+    import signal
+    os.kill(os.getpid(), signal.SIGSEGV)
+sys.exit(code)
 """
 # The Game Mode launcher's stand-in: records how it was started, answers on its control socket as
 # platinum-game-mode does, chooses a power profile as it does for a game, and leaves on "return".
@@ -72,6 +77,9 @@ while True:
     with open({commands!r}, 'a') as commands:
         commands.write(line.decode())
     if line == b'return\\n':
+        # As platinum-game-mode's Return to Desktop: the mark the session reads, then leave.
+        with open(arguments[arguments.index('--control-socket') + 1] + '.leaving', 'w') as leaving:
+            leaving.write('1\\n')
         sys.exit(0)
 """
 POWER = """#!/bin/sh
@@ -194,7 +202,7 @@ class RestartDesktopTests(unittest.TestCase):
     def game_mode_tools(self, stage):
         tools = stage / 'bin'
         tools.mkdir()
-        (tools / 'gamescope').write_text(GAMESCOPE.format(record=str(stage / 'gamescope.json')))
+        (tools / 'gamescope').write_text(GAMESCOPE.format(record=str(stage / 'gamescope.json'), crash=str(stage / 'gamescope-crashes')))
         (tools / 'powerprofilesctl').write_text(POWER.format(state=str(stage / 'power')))
         (stage / 'power').write_text('balanced')
         (stage / 'game').write_text('#!/bin/sh\nexec sleep 600\n')
@@ -289,7 +297,9 @@ class RestartDesktopTests(unittest.TestCase):
         self.assertEqual(self.control(state, 'quit-game').returncode, 0)
         self.assertEqual((stage / 'launcher-commands').read_text(), 'quit-game\n')
         self.assertTrue(self.read(state).get('game_mode'))
-        # Return to Desktop: the launcher leaves, Gamescope ends, the power profile comes back.
+        # Return to Desktop: the launcher leaves, Gamescope ends (here dying on its way out, as on
+        # potato's NVIDIA card), the power profile comes back, and the game ended as asked.
+        (stage / 'gamescope-crashes').write_text('1')
         with socket.socket(socket.AF_UNIX) as peer:
             peer.connect(socket_path)
             peer.sendall(b'return\n')
@@ -298,7 +308,10 @@ class RestartDesktopTests(unittest.TestCase):
                     and len((stage / 'starts').read_text().splitlines()) == 2 and s, 30)
         self.assertTrue(back, (stage / 'evidence/supervisor.txt').read_text())
         self.assertEqual((stage / 'power').read_text(), 'balanced')
-        self.assertEqual(self.read(stage / 'profile/game-mode-last.json')['profile'], 'Game Mode')
+        last = self.read(stage / 'profile/game-mode-last.json')
+        self.assertEqual(last['profile'], 'Game Mode')
+        self.assertEqual((last['exit'], last['gamescopeSignal'], last['ended']), (0, 11, 'returned to the desktop'))
+        self.assertFalse(os.path.exists(socket_path + '.leaving'))
         self.assertLess(abs(self.read(stage / 'profile/reopen-after-restart.json')['written'] - time.time()), 60)
         self.assertIsNone(child.poll())
 

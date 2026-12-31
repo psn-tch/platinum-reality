@@ -518,6 +518,14 @@ void GameModeController::returnToDesktop()
     stopSteam();
     if (!m_powerBeforeGame.isEmpty())
         setPowerProfile(std::exchange(m_powerBeforeGame, QString()));
+    // The session reads this beside the control socket: leaving was asked for, so Gamescope dying on
+    // its way out (NVIDIA's driver, 2026-12-31) is not a crash of the game.
+    if (!m_options.controlSocket.isEmpty())
+    {
+        QFile leaving(m_options.controlSocket + ".leaving");
+        if (leaving.open(QIODevice::WriteOnly | QIODevice::Truncate))
+            leaving.write("1\n");
+    }
     emit finished(0);
 }
 
