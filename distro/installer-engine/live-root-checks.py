@@ -166,9 +166,19 @@ class LiveRootPreflightChecks(unittest.TestCase):
         local = '[platinum-reality]\nSigLevel = Optional TrustAll\nServer = file:///opt/platinum-reality/repo\n\n'
         source = standard.replace('[core]', local + '[core]')
         result = engine.installed_pacman_config(source)
-        self.assertEqual(result, standard)
+        self.assertEqual(result, standard + '\n[multilib]\nInclude = /etc/pacman.d/mirrorlist\n')
         self.assertEqual(engine.installed_pacman_config(result), result)
         self.assertIn('Required DatabaseOptional', result)
+
+    def test_multilib_is_turned_on_where_arch_leaves_it_commented(self):
+        # The live image's pacman.conf is Arch's own: its [multilib] stanza is uncommented, nothing else.
+        arch = (Path(__file__).resolve().parents[1] / 'iso/profile/pacman.conf').read_text()
+        self.assertIn('#[multilib]\n#Include = /etc/pacman.d/mirrorlist\n', arch)
+        result = engine.installed_pacman_config(arch)
+        self.assertIn('\n[multilib]\nInclude = /etc/pacman.d/mirrorlist\n', result)
+        self.assertIn('#[multilib-testing]\n#Include = /etc/pacman.d/mirrorlist\n', result)
+        self.assertEqual(result.replace('\n[multilib]\nInclude', '\n#[multilib]\n#Include'), arch)
+        self.assertEqual(engine.installed_pacman_config(result), result)
 
     def test_unknown_local_repo_duplicate_stanza_or_missing_core_refuses(self):
         for text in ('[other]\nServer=file:///home/builder/repo\n[core]\n',

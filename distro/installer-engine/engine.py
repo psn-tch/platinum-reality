@@ -455,8 +455,19 @@ def live_account_records(records):
     return output
 
 
+def with_multilib(config):
+    """The installed system's pacman.conf with Arch's [multilib] on, for 32-bit programs such as Steam
+    (Lily Hewitt, 2026-12-30): Arch's own commented stanza is uncommented, or one is added."""
+    if re.search(r'(?m)^\s*\[multilib\]\s*(?:#.*)?$', config):
+        return config
+    stanza = re.compile(r'(?m)^#\[multilib\][ \t]*\n#[ \t]*(Include = /etc/pacman\.d/mirrorlist)[ \t]*$')
+    if stanza.search(config):
+        return stanza.sub(r'[multilib]\n\1', config, count=1)
+    return config + ('' if config.endswith('\n') else '\n') + '\n[multilib]\nInclude = /etc/pacman.d/mirrorlist\n'
+
+
 def installed_pacman_config(raw):
-    """Keep normal mirrors; discard only the live project's local repo stanza."""
+    """Keep normal mirrors and turn on [multilib]; discard only the live project's local repo stanza."""
     if not isinstance(raw, str) or len(raw.encode('utf-8')) > 128 * 1024 or '\0' in raw:
         raise Refused('Invalid immutable package-manager configuration')
     kept, skipping, occurrences = [], False, 0
@@ -475,7 +486,7 @@ def installed_pacman_config(raw):
     result = ''.join(kept)
     if not re.search(r'(?m)^\s*\[core\]\s*(?:#.*)?$', result):
         raise Refused('Installed Arch repository configuration is absent')
-    return result
+    return with_multilib(result)
 
 
 def bounded_regular(path, limit):
