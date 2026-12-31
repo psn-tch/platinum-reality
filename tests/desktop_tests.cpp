@@ -2278,10 +2278,10 @@ class DesktopTests : public QObject
         QTRY_VERIFY(import->isEnabled());
         QTest::mouseClick(&view, Qt::LeftButton, {}, import->mapToScene(QPointF(10, 10)).toPoint());
         // Every kind is reported; this disk has none of them, and nothing went wrong.
-        QTRY_VERIFY_WITH_TIMEOUT(visualItem(view.contentItem(), "asset-importer-section-7"), 30000);
+        QTRY_VERIFY_WITH_TIMEOUT(visualItem(view.contentItem(), "asset-importer-section-8"), 30000);
         QCOMPARE(service->property("error").toString(), QString());
         const auto sections = service->property("sections").toList();
-        QCOMPARE(sections.size(), 8);
+        QCOMPARE(sections.size(), 9); // ... Control Panel icons, Apple menu icons
         QCOMPARE(sections.first().toMap().value("name").toString(), QString("Alert sounds"));
         QVERIFY(visualItem(view.contentItem(), "asset-importer-section-0")->property("text").toString()
                     .endsWith("not on this disk"));
