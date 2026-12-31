@@ -15,6 +15,8 @@ Item {
     // Set by the Control Panels window: it, and whether this panel is the one on screen.
     property var host: null
     property bool shown: false
+    // Menu Shortcuts…: the desktop opens its dialog.
+    signal menuShortcutsRequested()
     readonly property bool opened: shown
     width: parent ? parent.width : 540
     implicitHeight: body.implicitHeight
@@ -137,11 +139,15 @@ Item {
                 objectName: "keyboard-defaults"; text: "Use Defaults"
                 onClicked: panel.settings.reset("keyboard")
             }
+            PlatinumButton {
+                objectName: "keyboard-menu-shortcuts"; text: "Menu Shortcuts…"
+                onClicked: panel.menuShortcutsRequested()
+            }
         }
         Text {
             width: Math.min(parent.width, 480); wrapMode: Text.Wrap; font.pixelSize: 12; color: "#333"; textFormat: Text.PlainText
             text: "Changes apply at once to every keyboard. The Command key (⌘) is the Windows or Super key. "
-                  + "Help ▸ Help Center ▸ Keyboard shortcuts lists them all."
+                  + "Menu Shortcuts… changes the menus' keys; Help ▸ Help Center ▸ Keyboard shortcuts lists them all."
         }
     }
 }

@@ -377,6 +377,7 @@ Rectangle {
         else if(action==="network")networkPanel.edit()
         else if(action==="date-time")dateTimePanel.edit()
         else if(action==="keyboard")keyboardPanel.edit()
+        else if(action==="menu-shortcuts")menuShortcutsDialog.edit()
         else if(action==="energy")energyPanel.edit()
         else if(action==="mouse")mousePanel.edit()
         else if(action==="fingerprints")fingerprintsPanel.edit()
@@ -2650,7 +2651,7 @@ Rectangle {
         GeneralControlsPanel {id:generalPanel;settings:desktop.appearance}
         // Listed only on a computer whose Handheld Daemon can hide its built-in controller.
         HandheldPanel {id:handheldPanel;service:manager ? manager.handheld : null}
-        KeyboardPanel {id:keyboardPanel;settings:manager.input}
+        KeyboardPanel {id:keyboardPanel;settings:manager.input;onMenuShortcutsRequested:menuShortcutsDialog.edit()}
         LocationManagerPanel {id:locationManagerPanel;locations:manager.locations;wifi:wifiAlert.service;audio:soundPanel.service
             appearance:desktop.appearance;startupItems:manager.startupItems;files:manager}
         MemoryPanel {id:memoryPanel;info:manager.memoryInfo}
@@ -2828,6 +2829,7 @@ Rectangle {
         onAccepted:if(operation==="rename")desktopFiles.renameItem(targetKey,nameField.text);else desktopFiles.createFolder(nameField.text)
     }
     PageSetupDialog {id:pageSetupDialog;sessionManager:manager;printing:manager.printing}
+    MenuShortcutsDialog {id:menuShortcutsDialog;sessionManager:manager;shortcuts:manager.menuShortcuts}
     Connections {
         target:manager.printing
         function onPrinted(title) { desktop.statusMessage="“"+title+"” was sent to the printer." }

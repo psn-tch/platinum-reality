@@ -3500,6 +3500,67 @@ class DesktopTests : public QObject
         QTRY_VERIFY(!pictures->property("opened").toBool());
         QCOMPARE(settings->wallpaperPath(), wallpaper);
     }
+    void menuShortcutsChangesAKeyAndRefusesOneThatIsTaken()
+    {
+        // Keyboard ▸ Menu Shortcuts…: choose a command, Change…, press keys; a taken key is named and refused.
+        QTemporaryDir root;
+        QQuickView view;
+        view.resize(1120, 760);
+        NativeManager manager(nullptr, &view, root.path(), root.path() + "/profile", {});
+        view.rootContext()->setContextProperty("manager", &manager);
+        view.setSource(QUrl("qrc:/desktop/src/desktop/Desktop.qml"));
+        QVERIFY(view.status() != QQuickView::Error);
+        const auto clearView = qScopeGuard([&] { view.setSource({}); });
+        view.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&view));
+        auto *desktop = view.rootObject();
+        const auto item = [&](const QString &name) { view.grabWindow(); return visualItem(view.contentItem(), name); };
+        const auto click = [&](const QString &name)
+        {
+            auto *found = item(name);
+            if (!found || !found->isVisible() || !found->isEnabled())
+                return false;
+            found->parentItem()->ensurePolished();
+            QTest::mouseClick(&view, Qt::LeftButton, {}, found->mapToScene(QPointF(found->width() / 2, found->height() / 2)).toPoint());
+            return true;
+        };
+        // From the Keyboard panel's button.
+        QVERIFY(QMetaObject::invokeMethod(desktop, "dispatchShellCommand", Q_ARG(QVariant, "keyboard"), Q_ARG(QVariant, 0)));
+        QTRY_VERIFY(click("keyboard-menu-shortcuts"));
+        auto *dialog = desktop->findChild<QObject *>("menu-shortcuts-dialog");
+        QVERIFY(dialog);
+        QTRY_VERIFY(dialog->property("opened").toBool());
+        auto *shortcuts = qobject_cast<MenuShortcuts *>(manager.menuShortcuts());
+        const auto message = [&] { auto *m = item("menu-shortcuts-message"); return m ? m->property("text").toString() : QString(); };
+        QTRY_VERIFY(click("menu-shortcut-row-file.make-alias"));
+        QVERIFY(click("menu-shortcuts-change"));
+        QTRY_VERIFY(dialog->property("recording").toBool());
+        QTest::keyClick(&view, Qt::Key_M, Qt::MetaModifier | Qt::AltModifier);
+        QTRY_COMPARE(shortcuts->label("file.make-alias"), QString("⌥⌘M"));
+        QCOMPARE(message(), QString("Make Alias is now ⌥⌘M."));
+        QTRY_COMPARE(item("menu-shortcut-key-file.make-alias")->property("text").toString(), QString("⌥⌘M"));
+        // New Folder's key is taken: named, and nothing changes.
+        QVERIFY(click("menu-shortcuts-change"));
+        QTest::keyClick(&view, Qt::Key_N, Qt::MetaModifier);
+        QTRY_COMPARE(message(), QString("⌘N is already File ▸ New Folder. Choose another."));
+        QCOMPARE(shortcuts->label("file.make-alias"), QString("⌥⌘M"));
+        // A plain letter can't be a menu key; Escape stops recording without changing anything.
+        QVERIFY(click("menu-shortcuts-change"));
+        QTest::keyClick(&view, Qt::Key_Q);
+        QTRY_COMPARE(message(), QString("A menu key needs ⌘, ⌃ or ⌥ (a function key may be on its own)."));
+        QVERIFY(click("menu-shortcuts-change"));
+        QTest::keyClick(&view, Qt::Key_Escape);
+        QTRY_VERIFY(!dialog->property("recording").toBool());
+        QVERIFY(dialog->property("opened").toBool()); // Escape only stopped the recording
+        QCOMPARE(shortcuts->label("file.make-alias"), QString("⌥⌘M"));
+        QVERIFY(click("menu-shortcuts-none"));
+        QTRY_COMPARE(shortcuts->label("file.make-alias"), QString());
+        QVERIFY(click("menu-shortcuts-default"));
+        QTRY_COMPARE(shortcuts->label("file.make-alias"), QString("⌘M"));
+        QVERIFY(shortcuts->set("file.duplicate", "Meta+Shift+D") || shortcuts->set("file.duplicate", "Meta+Alt+D"));
+        QVERIFY(click("menu-shortcuts-restore-all"));
+        QTRY_COMPARE(shortcuts->label("file.duplicate"), QString("⌘D"));
+    }
     void desktopMenusFollow922AndShowTheUsersKeys()
     {
         // Lily Hewitt, 2026-12-31: the menus as close to 9.2.2 as can be, in order, names and keys (her
