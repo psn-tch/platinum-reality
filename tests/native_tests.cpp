@@ -6732,8 +6732,7 @@ class NativeTests : public QObject
         });
         QVERIFY(source.send("copy 0 held-0"));
         QVERIFY(!source.next("copy-send 0").isEmpty());
-        const auto fds = [] { return QDir("/proc/self/fd").entryList(
-            QDir::AllEntries | QDir::NoDotAndDotDot).size(); };
+        const auto fds = [] { return openPipes(); };
         const int before = fds();
         for (int i = 1; i < 16; ++i)
         {
@@ -7194,6 +7193,16 @@ class NativeTests : public QObject
         again.call("Finish");
         QTRY_COMPARE(app.state(), QProcess::NotRunning);
     }
+    // The compositor's open pipes. Counting every file handle was flaky (1 run in 5 on 0.58 too,
+    // 2026-12-31): icon loading, D-Bus and the X11 bridge open and close their own while a test runs.
+    static int openPipes()
+    {
+        int pipes = 0;
+        for (const auto &entry : QDir("/proc/self/fd").entryInfoList(QDir::AllEntries | QDir::NoDotAndDotDot | QDir::System))
+            if (entry.readSymLink().startsWith("pipe:"))
+                ++pipes;
+        return pipes;
+    }
     void supersededClipboardReadersCloseTheirPipes()
     {
         NativeScene scene;
@@ -7210,8 +7219,7 @@ class NativeTests : public QObject
                 if (QTest::currentTestFailed())
                     qInfo() << tool.lines;
             });
-        const auto fds = []
-        { return QDir("/proc/self/fd").entryList(QDir::NoDotAndDotDot | QDir::AllEntries).size(); };
+        const auto fds = [] { return openPipes(); };
         const auto before = fds();
         for (int i = 0; i < 16; ++i)
         {
