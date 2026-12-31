@@ -124,6 +124,7 @@ target_sources(frankenstein-desktop PRIVATE src/desktop/host_pointer.cpp src/des
                src/desktop/locale_settings.cpp src/desktop/locale_settings.hpp
                src/desktop/memory_info.cpp src/desktop/memory_info.hpp
                src/desktop/startup_disk.cpp src/desktop/startup_disk.hpp
+               src/desktop/erase_disk.cpp src/desktop/erase_disk.hpp
                src/desktop/speech.cpp src/desktop/speech.hpp
                src/desktop/locations.cpp src/desktop/locations.hpp
                src/desktop/file_search.cpp src/desktop/file_search.hpp
@@ -201,13 +202,15 @@ configure_file(scripts/platinum-system-sounds platinum-system-sounds COPYONLY)
 configure_file(scripts/platinum_system_sounds.py platinum_system_sounds.py COPYONLY)
 configure_file(scripts/platinum-startup-disk platinum-startup-disk COPYONLY)
 configure_file(scripts/platinum_startup_disk.py platinum_startup_disk.py COPYONLY)
+configure_file(scripts/platinum-erase-disk platinum-erase-disk COPYONLY)
+configure_file(scripts/platinum_erase_disk.py platinum_erase_disk.py COPYONLY)
 configure_file(packaging/release-keys.gpg release-keys.gpg COPYONLY)
 target_sources(frankenstein-desktop PRIVATE src/desktop/audio_service.cpp src/desktop/audio_service.hpp)
 target_include_directories(frankenstein-desktop PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
 target_link_libraries(frankenstein-desktop PUBLIC frankenstein-policy frankenstein-applications Qt6::Quick Qt6::Qml Qt6::DBus Qt6::WaylandCompositor PRIVATE PkgConfig::WAYLAND_SERVER PkgConfig::WAYLAND_CLIENT Qt6::GuiPrivate Qt6::WaylandCompositorPrivate Qt6::QuickPrivate Qt6::Network)
 target_include_directories(frankenstein-desktop PRIVATE ${PLATINUM_PROTOCOLS})
 target_compile_options(frankenstein-desktop PRIVATE -Wall -Wextra -Wpedantic)
-qt_add_resources(frankenstein-desktop desktop-assets PREFIX "/desktop" FILES src/desktop/Desktop.qml src/desktop/PageSetupDialog.qml src/desktop/MenuShortcutsDialog.qml src/desktop/ClientSurface.qml src/desktop/DesktopIcon.qml src/desktop/MenuGlyph.qml src/desktop/ShellDialog.qml src/desktop/PlatinumButton.qml src/desktop/TitleBox.qml src/desktop/titlebar/close-active.svg src/desktop/titlebar/close-pressed.svg src/desktop/titlebar/close-inactive.svg src/desktop/titlebar/zoom-active.svg src/desktop/titlebar/zoom-pressed.svg src/desktop/titlebar/zoom-inactive.svg src/desktop/titlebar/shade-active.svg src/desktop/titlebar/shade-pressed.svg src/desktop/titlebar/shade-inactive.svg src/desktop/PlatinumCheckBox.qml src/desktop/PlatinumRadioButton.qml src/desktop/ApplicationBrowser.qml src/desktop/NotificationAlerts.qml src/desktop/MonitorsPanel.qml src/desktop/InfoWindow.qml src/desktop/ClipboardWindow.qml src/desktop/HelpWindow.qml src/desktop/ControlPanelsWindow.qml src/desktop/NetworkPanel.qml src/desktop/DateTimePanel.qml src/desktop/KeyboardPanel.qml src/desktop/EnergySaverPanel.qml src/desktop/StickyNote.qml src/desktop/ShellWindowFocus.qml src/desktop/WorkspaceMember.qml src/desktop/MousePanel.qml src/desktop/PlatinumSlider.qml src/desktop/PlatinumGroup.qml src/desktop/GeneralControlsPanel.qml src/desktop/AppleMenuOptionsPanel.qml src/desktop/FileExchangePanel.qml src/desktop/ExtensionsManagerPanel.qml src/desktop/NumbersPanel.qml src/desktop/TextPanel.qml src/desktop/MemoryPanel.qml src/desktop/StartupDiskPanel.qml src/desktop/SpeechPanel.qml src/desktop/LocationManagerPanel.qml src/desktop/SherlockWindow.qml src/desktop/SystemProfilerWindow.qml src/desktop/LauncherWindow.qml src/desktop/ControlStripPanel.qml src/desktop/FieldBackground.qml src/desktop/ApplicationSwitcher.qml src/desktop/PlatinumPopup.qml src/desktop/GameModeWindow.qml)
+qt_add_resources(frankenstein-desktop desktop-assets PREFIX "/desktop" FILES src/desktop/Desktop.qml src/desktop/PageSetupDialog.qml src/desktop/EraseDiskDialog.qml src/desktop/MenuShortcutsDialog.qml src/desktop/ClientSurface.qml src/desktop/DesktopIcon.qml src/desktop/MenuGlyph.qml src/desktop/ShellDialog.qml src/desktop/PlatinumButton.qml src/desktop/TitleBox.qml src/desktop/titlebar/close-active.svg src/desktop/titlebar/close-pressed.svg src/desktop/titlebar/close-inactive.svg src/desktop/titlebar/zoom-active.svg src/desktop/titlebar/zoom-pressed.svg src/desktop/titlebar/zoom-inactive.svg src/desktop/titlebar/shade-active.svg src/desktop/titlebar/shade-pressed.svg src/desktop/titlebar/shade-inactive.svg src/desktop/PlatinumCheckBox.qml src/desktop/PlatinumRadioButton.qml src/desktop/ApplicationBrowser.qml src/desktop/NotificationAlerts.qml src/desktop/MonitorsPanel.qml src/desktop/InfoWindow.qml src/desktop/ClipboardWindow.qml src/desktop/HelpWindow.qml src/desktop/ControlPanelsWindow.qml src/desktop/NetworkPanel.qml src/desktop/DateTimePanel.qml src/desktop/KeyboardPanel.qml src/desktop/EnergySaverPanel.qml src/desktop/StickyNote.qml src/desktop/ShellWindowFocus.qml src/desktop/WorkspaceMember.qml src/desktop/MousePanel.qml src/desktop/PlatinumSlider.qml src/desktop/PlatinumGroup.qml src/desktop/GeneralControlsPanel.qml src/desktop/AppleMenuOptionsPanel.qml src/desktop/FileExchangePanel.qml src/desktop/ExtensionsManagerPanel.qml src/desktop/NumbersPanel.qml src/desktop/TextPanel.qml src/desktop/MemoryPanel.qml src/desktop/StartupDiskPanel.qml src/desktop/SpeechPanel.qml src/desktop/LocationManagerPanel.qml src/desktop/SherlockWindow.qml src/desktop/SystemProfilerWindow.qml src/desktop/LauncherWindow.qml src/desktop/ControlStripPanel.qml src/desktop/FieldBackground.qml src/desktop/ApplicationSwitcher.qml src/desktop/PlatinumPopup.qml src/desktop/GameModeWindow.qml)
 qt_add_resources(frankenstein-desktop appearance-assets PREFIX "/desktop" FILES src/desktop/WindowRoll.qml src/desktop/PopUpTab.qml src/desktop/AppearanceDialog.qml src/desktop/ControlStrip.qml src/desktop/StripGlyph.qml src/desktop/PlatinumScrollBar.qml)
 qt_add_resources(frankenstein-desktop computer-assets PREFIX "/desktop" FILES src/desktop/AboutComputerWindow.qml)
 qt_add_resources(frankenstein-desktop picture-assets PREFIX "/desktop" FILES src/desktop/DesktopPictureDialog.qml)
@@ -395,6 +398,10 @@ install(FILES packaging/org.platinumreality.sounds.policy DESTINATION "${CMAKE_I
 install(FILES scripts/platinum_startup_disk.py DESTINATION "${PLATINUM_LIBDIR}")
 install(PROGRAMS scripts/platinum-startup-disk DESTINATION "${PLATINUM_LIBDIR}")
 install(FILES packaging/org.platinumreality.startupdisk.policy DESTINATION "${CMAKE_INSTALL_DATADIR}/polkit-1/actions")
+# Erase Disk (docs/erase-disk.md): a removable disk becomes one new volume; a password every time.
+install(FILES scripts/platinum_erase_disk.py DESTINATION "${PLATINUM_LIBDIR}")
+install(PROGRAMS scripts/platinum-erase-disk DESTINATION "${PLATINUM_LIBDIR}")
+install(FILES packaging/org.platinumreality.disks.policy DESTINATION "${CMAKE_INSTALL_DATADIR}/polkit-1/actions")
 install(FILES scripts/platinum_packages.py DESTINATION "${PLATINUM_LIBDIR}")
 install(PROGRAMS scripts/platinum-packages scripts/platinum-packages-admin DESTINATION "${PLATINUM_LIBDIR}")
 install(FILES packaging/org.platinumreality.packages.policy DESTINATION "${CMAKE_INSTALL_DATADIR}/polkit-1/actions")
@@ -532,6 +539,7 @@ if(BUILD_TESTING)
     add_test(NAME system-sounds COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/tests/platinum_system_sounds_tests.py)
     add_test(NAME wait-online COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/tests/platinum_wait_online_tests.py)
     add_test(NAME startup-disk COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/tests/platinum_startup_disk_tests.py)
+    add_test(NAME erase-disk COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/tests/platinum_erase_disk_tests.py)
     add_executable(audio-service-tests tests/audio_service_tests.cpp)
     target_link_libraries(audio-service-tests PRIVATE frankenstein-desktop Qt6::Test)
     target_compile_definitions(audio-service-tests PRIVATE

@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE policyconfig PUBLIC "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN"
+ "http://www.freedesktop.org/standards/PolicyKit/1/policyconfig.dtd">
+<!-- Erase Disk (docs/erase-disk.md): a removable disk becomes one new volume, through this one helper only.
+     It asks every time: a remembered password would let any program erase a disk without asking.
+     (UDisks2 alone would let any program in the session format a removable disk with no password.) -->
+<policyconfig>
+  <vendor>Platinum Dreams</vendor>
+  <vendor_url>https://github.com/psn-tch/platinum-reality</vendor_url>
+  <action id="org.platinumreality.disks.erase">
+    <description>Erase a disk</description>
+    <message>Erase Disk needs an administrator's password to erase this disk.</message>
+    <defaults>
+      <allow_any>no</allow_any>
+      <allow_inactive>no</allow_inactive>
+      <allow_active>auth_admin</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/lib/platinum-reality/platinum-erase-disk</annotate>
+    <annotate key="org.freedesktop.policykit.exec.argv1">erase</annotate>
+  </action>
+</policyconfig>

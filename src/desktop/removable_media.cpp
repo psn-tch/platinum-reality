@@ -148,6 +148,16 @@ QString RemovableMedia::filesystemAt(const QString &mountPoint) const
     return {};
 }
 
+void RemovableMedia::rescan(const QString &device)
+{
+    const auto wanted = device.toLocal8Bit();
+    for (auto it = m_objects.cbegin(); it != m_objects.cend(); ++it)
+        if (!wanted.isEmpty() && it.value().value(blockInterface).value("Device").toByteArray().startsWith(wanted))
+            m_tried.remove(it.key());
+    for (const auto &candidate : m_objects.keys())
+        consider(candidate);
+}
+
 bool RemovableMedia::canEject(const QString &mountPoint) const
 {
     const auto path = filesystemAt(mountPoint);

@@ -23,6 +23,7 @@
 #include "desktop/printer_selector.hpp"
 #include "desktop/camera_switch.hpp"
 #include "desktop/startup_disk.hpp"
+#include "desktop/erase_disk.hpp"
 #include "desktop/speech.hpp"
 #include "desktop/locations.hpp"
 #include "desktop/system_sounds.hpp"
@@ -4597,6 +4598,100 @@ class DesktopTests : public QObject
         QTRY_VERIFY(!disk->changing());
         QTRY_COMPARE(chosen(), QString("auto-windows"));
         QCOMPARE(disk->error(), QString());
+    }
+    // Special ▸ Erase Disk… (Lily Hewitt, 2026-12-31), over a stand-in helper: 9.2.2's question with the disk's
+    // name and model, its formats with the disk's size, Cancel as the default; Erase sends the name and format
+    // chosen. The startup disk is refused in 9.2.2's words, and a dismissed password box says nothing.
+    void eraseDiskAsks922sQuestionAndRefusesTheStartupDisk()
+    {
+        QTemporaryDir root;
+        QVERIFY(root.isValid());
+        const auto log = root.filePath("erased");
+        QFile helper(root.filePath("platinum-erase-disk"));
+        QVERIFY(helper.open(QIODevice::WriteOnly));
+        helper.write("import json, os, sys\n"
+                     "log = " + QJsonDocument(QJsonArray{log}).toJson(QJsonDocument::Compact).mid(1).chopped(1) + "\n"
+                     "if sys.argv[1] == 'describe':\n"
+                     "    startup = sys.argv[2] == '/'\n"
+                     "    print(json.dumps({'disk': {'device': '/dev/nvme0n1' if startup else '/dev/sdb',\n"
+                     "        'name': 'Hard Disk' if startup else 'STICK', 'model': 'SanDisk Cruzer Blade', 'size': '512 MB',\n"
+                     "        'formats': [{'id': 'dos', 'title': 'DOS 512 MB'}, {'id': 'linux', 'title': 'Linux 512 MB'}],\n"
+                     "        'current': 'dos', 'refusal': 'The disk “Hard Disk” could not be erased, because it is the startup disk, '\n"
+                     "        'which contains the active system software.' if startup else None}}))\n"
+                     "else:\n"
+                     "    if os.path.exists(log + '.cancel'): sys.exit(126)\n"
+                     "    open(log, 'a').write(' '.join(sys.argv[1:]) + '\\n')\n"
+                     "    print(json.dumps({'progress': 'Erasing…'}), flush=True)\n"
+                     "    print(json.dumps({'done': {'device': sys.argv[2], 'partition': sys.argv[2] + '1'}}))\n");
+        helper.close();
+        const QByteArray previous = qgetenv("FRANKENSTEIN_ERASE_DISK_HELPER");
+        const auto restore = qScopeGuard([&] { qputenv("FRANKENSTEIN_ERASE_DISK_HELPER", previous); });
+        qputenv("FRANKENSTEIN_ERASE_DISK_HELPER", helper.fileName().toUtf8());
+        QQuickView view;
+        view.resize(1120, 760);
+        NativeManager manager(nullptr, &view, root.filePath("ws"), root.filePath("desktop-profile"), {});
+        auto *eraser = qobject_cast<EraseDisk *>(manager.eraseDisk());
+        QVERIFY(eraser && eraser->available());
+        view.rootContext()->setContextProperty("manager", &manager);
+        view.setSource(QUrl("qrc:/desktop/src/desktop/Desktop.qml"));
+        QVERIFY(view.status() != QQuickView::Error);
+        const auto clearView = qScopeGuard([&] { view.setSource({}); });
+        view.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&view));
+        const auto item = [&](const QString &name) { view.grabWindow(); return visualItem(view.contentItem(), name); };
+        auto *dialog = view.rootObject()->findChild<QObject *>("erase-disk-dialog");
+        auto *message = view.rootObject()->findChild<QObject *>("desktop-message-dialog");
+        QVERIFY(dialog && message);
+        // The startup disk: refused, never asked about.
+        eraser->describe("/");
+        QTRY_VERIFY(message->property("opened").toBool());
+        QCOMPARE(view.rootObject()->property("statusMessage").toString(),
+                 QString("The disk “Hard Disk” could not be erased, because it is the startup disk, which contains the active system software."));
+        QVERIFY(!dialog->property("visible").toBool());
+        QVERIFY(QMetaObject::invokeMethod(message, "close"));
+        QTRY_VERIFY(!message->property("visible").toBool());
+        // A stick: 9.2.2's question, its name to keep or change, its formats with its size.
+        eraser->describe("/run/media/lily/STICK");
+        QTRY_VERIFY(dialog->property("opened").toBool());
+        QQuickItem *question = nullptr;
+        QTRY_VERIFY((question = item("erase-disk-question")));
+        QCOMPARE(question->property("text").toString(), QString("Completely erase disk named\n“STICK” (SanDisk Cruzer Blade)?"));
+        auto *name = item("erase-disk-name");
+        QVERIFY(name);
+        QCOMPARE(name->property("text").toString(), QString("STICK"));
+        QCOMPARE(dialog->property("format").toString(), QString("dos"));
+        auto *cancel = item("erase-disk-dialog-cancel");
+        auto *accept = item("erase-disk-dialog-accept");
+        QVERIFY(cancel && accept);
+        QVERIFY(cancel->property("defaultAction").toBool());
+        QCOMPARE(accept->property("text").toString(), QString("Erase"));
+        QVERIFY(view.grabWindow().save(QCoreApplication::applicationDirPath() + "/artifacts/erase-disk.png"));
+        // A dismissed password box: nothing erased, nothing said.
+        QFile cancelled(log + ".cancel");
+        QVERIFY(cancelled.open(QIODevice::WriteOnly));
+        cancelled.close();
+        QVERIFY(name->setProperty("text", "Photos"));
+        dialog->setProperty("format", "linux");
+        QVERIFY(QMetaObject::invokeMethod(dialog, "accept"));
+        QTRY_VERIFY(!eraser->erasing());
+        QVERIFY(!QFile::exists(log));
+        QCOMPARE(eraser->error(), QString());
+        QVERIFY(!message->property("visible").toBool());
+        // Erase: the name and format chosen.
+        QVERIFY(cancelled.remove());
+        QSignalSpy erased(eraser, &EraseDisk::erased);
+        eraser->describe("/run/media/lily/STICK");
+        QTRY_VERIFY(dialog->property("opened").toBool());
+        QTRY_VERIFY((name = item("erase-disk-name")));
+        QVERIFY(name->setProperty("text", "Photos"));
+        dialog->setProperty("format", "linux");
+        QVERIFY(QMetaObject::invokeMethod(dialog, "accept"));
+        QTRY_COMPARE(erased.count(), 1);
+        QCOMPARE(erased.first().first().toString(), QString("/dev/sdb"));
+        QFile written(log);
+        QVERIFY(written.open(QIODevice::ReadOnly));
+        QCOMPARE(QString::fromUtf8(written.readAll()), QString("erase /dev/sdb linux Photos\n"));
+        QCOMPARE(eraser->error(), QString());
     }
     // Sound ▸ Alert Sounds ▸ Mac sounds only (Lily Hewitt, 2026-11-12), over a stand-in helper that keeps
     // the state in a file: checking it removes the desktop sounds, unchecking downloads them again, and a

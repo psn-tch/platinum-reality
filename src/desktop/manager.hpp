@@ -15,6 +15,7 @@
 #include "fingerprints.hpp"
 #include "camera_switch.hpp"
 #include "startup_disk.hpp"
+#include "erase_disk.hpp"
 #include "speech.hpp"
 #include "locations.hpp"
 #include "system_sounds.hpp"
@@ -299,6 +300,8 @@ class NativeManager final : public QAbstractListModel
     Q_PROPERTY(QObject *camera READ camera CONSTANT)
     // Startup Disk (docs/startup-disk.md).
     Q_PROPERTY(QObject *startupDisk READ startupDisk CONSTANT)
+    // Special ▸ Erase Disk… (docs/erase-disk.md).
+    Q_PROPERTY(QObject *eraseDisk READ eraseDisk CONSTANT)
     // Speech and Talking Alerts (docs/speech.md).
     Q_PROPERTY(QObject *speech READ speech CONSTANT)
     // Location Manager (docs/location-manager.md).
@@ -422,6 +425,7 @@ class NativeManager final : public QAbstractListModel
     QObject *fingerprints() const { return m_fingerprints; }
     QObject *camera() const { return m_camera; }
     QObject *startupDisk() const { return m_startupDisk; }
+    QObject *eraseDisk() const { return m_eraseDisk; }
     QObject *speech() const { return m_speech; }
     QObject *locations() const { return m_locations; }
     QObject *systemSounds() const { return m_systemSounds; }
@@ -775,6 +779,7 @@ class NativeManager final : public QAbstractListModel
     FingerprintService *m_fingerprints = nullptr;
     CameraSwitch *m_camera = nullptr;
     StartupDisk *m_startupDisk = nullptr;
+    EraseDisk *m_eraseDisk = nullptr;
     Speech *m_speech = nullptr;
     Locations *m_locations = nullptr;
     SystemSounds *m_systemSounds = nullptr;

@@ -337,6 +337,7 @@ Rectangle {
         else if(action==="status-activate")manager.statusItems.activate(applicationId)
         else if(action==="status-invoke"){let split=String(applicationId).lastIndexOf("#");manager.statusItems.invoke(applicationId.slice(0,split),parseInt(applicationId.slice(split+1)))}
         else if(action==="empty-trash")confirmEmptyTrash()
+        else if(action==="erase-disk")manager.eraseDisk.describe(desktopFiles.selectedDrive)
         else if(action==="selection")desktopFiles.openSelected()
         else if(action==="open-with")manager.requestOpenDocument(desktopFiles.selectedDocument, true)
         else if(action==="desktop-folder")manager.launchFinder(desktopFiles.directory)
@@ -940,7 +941,8 @@ Rectangle {
             {separator:true,action:"separator"},
             {text:"Eject",command:"special.eject",action:"eject",enabled:desktopFiles.selectedDrive!=="" && manager.removableMedia.canEject(desktopFiles.selectedDrive)},
             {text:"Burn CD…",action:"none",name:"burn-cd",enabled:false},
-            {text:"Erase Disk…",command:"special.erase-disk",action:"erase-disk",name:"erase-disk",enabled:false}].concat(manager.powerAvailable ? [
+            {text:"Erase Disk…",command:"special.erase-disk",action:"erase-disk",name:"erase-disk",
+             enabled:desktopFiles.selectedDrive!=="" && manager.eraseDisk.available && !manager.eraseDisk.erasing}].concat(manager.powerAvailable ? [
             {separator:true,action:"separator"},
             {text:"Sleep",command:"special.sleep",action:"sleep"},
             {text:"Restart",command:"special.restart",action:"restart"},
@@ -2881,6 +2883,29 @@ Rectangle {
         onAccepted:if(operation==="rename")desktopFiles.renameItem(targetKey,nameField.text);else desktopFiles.createFolder(nameField.text)
     }
     PageSetupDialog {id:pageSetupDialog;sessionManager:manager;printing:manager.printing}
+    // Special ▸ Erase Disk…: the disk described, then refused with 9.2.2's words or asked about.
+    EraseDiskDialog {id:eraseDiskDialog;sessionManager:manager;eraser:manager.eraseDisk;personalFolder:manager.personalAssets}
+    Connections {
+        target:manager.eraseDisk
+        function onDescribed() {
+            const eraser=manager.eraseDisk
+            if(eraser.error!=="")desktop.statusMessage=eraser.error
+            else if(eraser.disk.refusal)desktop.statusMessage=eraser.disk.refusal
+            else eraseDiskDialog.ask()
+        }
+        function onChanged() {
+            const eraser=manager.eraseDisk
+            if(!eraser.erasing && eraser.error!=="" && !eraser.describing && !eraseDiskDialog.visible)desktop.statusMessage=eraser.error
+        }
+    }
+    // While it erases (after the password): what it is doing, as 9.2.2's small progress window.
+    ShellDialog {
+        id:eraseProgressDialog;objectName:"erase-disk-progress";sessionManager:manager;width:360;title:"Erase Disk"
+        visible:manager.eraseDisk.erasing && manager.eraseDisk.progress!=="" && !manager.eraseDisk.progress.startsWith("Waiting")
+        closePolicy:Popup.NoAutoClose
+        standardButtons:Dialog.NoButton
+        contentItem:Text {text:manager.eraseDisk.progress;textFormat:Text.PlainText;font.pixelSize:12}
+    }
     MenuShortcutsDialog {id:menuShortcutsDialog;sessionManager:manager;shortcuts:manager.menuShortcuts}
     Connections {
         target:manager.printing

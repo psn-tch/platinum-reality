@@ -177,6 +177,10 @@ NativeManager::NativeManager(QWaylandQuickCompositor *c, QQuickView *v, QString 
     m_startupDisk = new StartupDisk(hostCamera ? QCoreApplication::applicationDirPath() + "/platinum-startup-disk"
                                                : qEnvironmentVariable("FRANKENSTEIN_STARTUP_DISK_HELPER"),
                                     hostCamera ? QStringList{"pkexec"} : QStringList(), this);
+    // Erase Disk: the same, with its own root helper; tests name a stand-in for it.
+    m_eraseDisk = new EraseDisk(hostCamera ? QCoreApplication::applicationDirPath() + "/platinum-erase-disk"
+                                           : qEnvironmentVariable("FRANKENSTEIN_ERASE_DISK_HELPER"),
+                                hostCamera ? QStringList{"pkexec"} : QStringList(), this);
     // Speech: espeak-ng in a real session; tests name a stand-in, so no test speaks aloud.
     m_speech = new Speech(m_profile, hostCamera ? QStringLiteral("espeak-ng") : qEnvironmentVariable("FRANKENSTEIN_SPEECH_PROGRAM"),
                           {}, this);
@@ -371,6 +375,8 @@ NativeManager::NativeManager(QWaylandQuickCompositor *c, QQuickView *v, QString 
     connect(m_removableMedia, &RemovableMedia::mounted, m_desktopItems, &DesktopItems::refresh);
     connect(m_removableMedia, &RemovableMedia::ejected, m_desktopItems, &DesktopItems::refresh);
     connect(m_removableMedia, &RemovableMedia::failed, this, &NativeManager::errorOccurred);
+    connect(m_eraseDisk, &EraseDisk::erased, m_removableMedia, &RemovableMedia::rescan);
+    connect(m_eraseDisk, &EraseDisk::erased, m_desktopItems, &DesktopItems::refresh);
     const auto refitFullScreen = [this] { refitFullScreens(); emit displayLayoutChanged(); };
     connect(m_view, &QWindow::widthChanged, this, refitFullScreen);
     connect(m_view, &QWindow::heightChanged, this, refitFullScreen);

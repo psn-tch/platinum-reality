@@ -24,6 +24,8 @@ class RemovableMedia final : public QObject
     // A removable disk mounted at this folder, which Eject can put away.
     Q_INVOKABLE bool canEject(const QString &mountPoint) const;
     Q_INVOKABLE bool eject(const QString &mountPoint);
+    // A disk Erase Disk just erased (/dev/sdX): its new volume is mounted as a newly inserted disk's would be.
+    void rescan(const QString &device);
 
   signals:
     void mounted(QString mountPoint);

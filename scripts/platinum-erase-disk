@@ -1,0 +1,48 @@
+#!/usr/bin/python3 -I
+"""Erase Disk's helper (docs/erase-disk.md). JSON lines out.
+Usage: platinum-erase-disk describe MOUNT-POINT
+       platinum-erase-disk erase DISK FORMAT NAME   (through pkexec: an administrator's password, every time)"""
+import json
+import os
+import pwd
+import sys
+
+# Its module lies beside it (/usr/lib/platinum-reality, root's own folder, once installed).
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+import platinum_erase_disk  # noqa: E402
+
+
+def report(message):
+    print(json.dumps(message), flush=True)
+
+
+def owner():
+    """The person pkexec ran this for, who owns a new Linux volume's top folder."""
+    try:
+        account = pwd.getpwuid(int(os.environ.get('PKEXEC_UID', '')))
+        return account.pw_uid, account.pw_gid
+    except (ValueError, KeyError):
+        return 0, 0
+
+
+def main(arguments):
+    os.umask(0o022)
+    try:
+        if len(arguments) == 2 and arguments[0] == 'describe':
+            report({'disk': platinum_erase_disk.describe(arguments[1])})
+            return 0
+        if len(arguments) != 4 or arguments[0] != 'erase':
+            report({'error': __doc__.split('\n', 1)[1]})
+            return 2
+        if os.geteuid() != 0:
+            report({'error': 'Erasing a disk needs an administrator.'})
+            return 1
+        report({'done': platinum_erase_disk.erase(arguments[1], arguments[2], arguments[3], owner(), report)})
+        return 0
+    except platinum_erase_disk.EraseError as problem:
+        report({'error': str(problem)})
+        return 1
+
+
+if __name__ == '__main__':
+    sys.exit(main(sys.argv[1:]))
