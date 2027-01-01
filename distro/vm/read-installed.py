@@ -83,8 +83,15 @@ def inspect(root, config, *, live_copy=False):
     assert (root/'usr/share/plymouth/themes/platinum-reality/bullet-8.png').is_file()
     assert '@' not in (root/'usr/share/plymouth/themes/platinum-reality/platinum-reality.script').read_text()
     assert '[Theme]\nCurrent=platinum-reality' in (root/'etc/sddm.conf.d/10-platinum-reality.conf').read_text()
+    # A firewall from the first start (update 61): Platinum Dreams' own table, refusing incoming connections.
+    firewall = (root/'etc/nftables.conf').read_text()
+    assert 'table inet platinum-firewall' in firewall and 'policy drop' in firewall and 'flush ruleset' not in firewall
+    wants = root/'etc/systemd/system/multi-user.target.wants/nftables.service'
+    assert wants.is_symlink() and os.readlink(wants).endswith('/nftables.service')
+    assert any((root/'var/lib/pacman/local').glob('nftables-*/desc'))
     hygiene = inspect_live_copy(root, config) if live_copy else {}
-    return values | {'welcome_marker': 'empty, correct owner/group/modes', 'target_theme': 'complete, no placeholders'} | hygiene
+    return values | {'welcome_marker': 'empty, correct owner/group/modes', 'target_theme': 'complete, no placeholders',
+                     'firewall': 'nftables installed and enabled, platinum-firewall table, incoming dropped'} | hygiene
 
 
 def main():
