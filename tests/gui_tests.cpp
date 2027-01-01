@@ -3,6 +3,7 @@
 #include "finder/menu_shortcuts.hpp"
 #include "finder/finder_preferences.hpp"
 #include "finder/view_options_dialog.hpp"
+#include "finder/balloon_help.hpp"
 #include <QCheckBox>
 #include <QRadioButton>
 #include "appearance/interface_font.hpp"
@@ -679,6 +680,22 @@ class GuiTests : public QObject
         QTRY_COMPARE(SpringLoading::delay, 300);
         preferences.setSpringDelay(4);
         QTRY_COMPARE(SpringLoading::delay, 1000);
+        // Balloons: the item says what it is; Help says Hide Balloons.
+        window->findChild<QAction *>("icons")->trigger();
+        QCOMPARE(window->findChild<QAction *>("showBalloons")->text(), QString("Show Balloons"));
+        window->findChild<QAction *>("showBalloons")->trigger();
+        QTRY_COMPARE(window->findChild<QAction *>("showBalloons")->text(), QString("Hide Balloons"));
+        const auto folderAt = icons->visualRect(model->index(root.path() + "/Folder")).center();
+        QTest::mouseMove(icons->viewport(), folderAt);
+        QTRY_VERIFY(BalloonTip::showing());
+        auto *tip = QApplication::topLevelWidgets().isEmpty() ? nullptr : [&]() -> QWidget * {
+            for (auto *w : QApplication::topLevelWidgets()) if (w->objectName() == "balloonTip" && w->isVisible()) return w;
+            for (auto *w : window->findChildren<QWidget *>("balloonTip")) if (w->isVisible()) return w;
+            return nullptr; }();
+        QVERIFY(tip);
+        QVERIFY(tip->grab().save(artifacts + "finder-balloon-folder.png"));
+        window->findChild<QAction *>("showBalloons")->trigger();
+        QTRY_VERIFY(!BalloonTip::showing());
         // The View Options window itself: a change makes the views Custom; Set to Standard Views goes back.
         ViewOptionsDialog dialog("Documents", QIcon(), "list", preferences.standardView("list"), true,
                                  preferences.standardView("list"), window);

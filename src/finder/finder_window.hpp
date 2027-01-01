@@ -178,4 +178,8 @@ class FinderWindow final : public QMainWindow
     // View ▸ Arrange (icons and buttons) or Sort List (a list), by name, date, size, kind or label.
     void arrangeBy(const QString &order);
     void showViewOptions();
+    // Help ▸ Show Balloons over this window's items and menus.
+    bool eventFilter(QObject *watched, QEvent *event) override;
+    void itemBalloon(QAbstractItemView *view, QPoint at);
+    QHash<QString, QString> m_balloonIds;
 };

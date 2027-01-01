@@ -1,4 +1,5 @@
 #include "finder_preferences.hpp"
+#include "balloon_help.hpp"
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -118,6 +119,12 @@ void FinderPreferences::setDesktopStandard()
         return;
     m_desktop.clear();
     save();
+}
+
+QVariantMap FinderPreferences::balloonText(const QString &what) const
+{
+    const auto [title, text] = BalloonHelp::balloonText(what, m_balloons);
+    return {{"title", title}, {"text", text}};
 }
 
 QSize FinderPreferences::iconGrid(bool smallIcons) const

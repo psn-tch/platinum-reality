@@ -59,6 +59,8 @@ class FinderPreferences final : public QObject
     Q_INVOKABLE static QVariantMap checkedView(const QString &kind, const QVariantMap &options);
     // Grid cells for icon views (pixels), from gridSpacing.
     Q_INVOKABLE QSize iconGrid(bool smallIcons) const;
+    // Balloon Help's words for a menu command's id or a thing (balloon_help.hpp): {title, text}.
+    Q_INVOKABLE QVariantMap balloonText(const QString &what) const;
 
   signals:
     void changed();

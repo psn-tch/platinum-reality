@@ -1727,6 +1727,10 @@ Rectangle {
                 onCanceled:desktopFiles.cancelDrag()
                 onDoubleClicked:function(mouse){const at=mapToItem(desktop,mouse.x,mouse.y);if(desktop.selectDesktopAt(at.x,at.y)){desktopFiles.select(desktopEntry.entryKey);desktopFiles.openSelected()}}
             }
+            HoverHandler {
+                enabled:manager.finderPreferences.balloons
+                onHoveredChanged:desktop.hoverBalloon(desktopEntry,hovered,desktop.iconBalloon(desktopEntry),desktopEntry.width/2,desktopEntry.small?4:8)
+            }
         }
     }
     Item {
@@ -1792,6 +1796,14 @@ Rectangle {
                 visible: frame.chrome && !frame.popUp
                 x: 2; y: 2; width: parent.width-4; height: 18
                 color: record.active ? "#ccc" : "#ddd"
+                HoverHandler {
+                    id: titleHover
+                    enabled: manager.finderPreferences.balloons
+                    onHoveredChanged: desktop.hoverBalloon(titlebar, hovered, record.active ? "title-bar" : "inactive-window",
+                                                           titlebar.width/2, 9)
+                    onPointChanged: if (hovered) desktop.hoverBalloon(titlebar, true, record.active ? "title-bar" : "inactive-window",
+                                                                      point.position.x, 9)
+                }
                 Repeater {
                     model: record.modal || !record.active ? 0 : 6
                     Item {
@@ -1837,14 +1849,17 @@ Rectangle {
                     id: closeControls
                     objectName:"close-box-"+record.id
                     visible:record.hasCloseBox && record.active;x: 2; y: 2
-                    TitleBox { objectName:"close-box-button-"+record.id; kind:"close"; onActivated:manager.closeWindow(record.id) }
+                    TitleBox { objectName:"close-box-button-"+record.id; kind:"close"; onActivated:manager.closeWindow(record.id)
+                               HoverHandler {enabled:manager.finderPreferences.balloons;onHoveredChanged:desktop.hoverBalloon(parent,hovered,"close-box",6,6)} }
                 }
                 Row {
                     id: rightControls
                     visible:record.active && (record.canZoom || record.canShade)
                     anchors.right: parent.right; anchors.rightMargin: 2; y: 2; spacing: 3
-                    TitleBox {objectName:"zoom-box-"+record.id;visible:record.canZoom && record.active;kind:"zoom";onActivated:manager.zoom(record.id,mapToItem(desktop,width/2,height/2))}
-                    TitleBox {objectName:"shade-box-"+record.id;visible:record.canShade && record.active;kind:"shade";onActivated:manager.shade(record.id)}
+                    TitleBox {objectName:"zoom-box-"+record.id;visible:record.canZoom && record.active;kind:"zoom";onActivated:manager.zoom(record.id,mapToItem(desktop,width/2,height/2))
+                              HoverHandler {enabled:manager.finderPreferences.balloons;onHoveredChanged:desktop.hoverBalloon(parent,hovered,"zoom-box",6,6)}}
+                    TitleBox {objectName:"shade-box-"+record.id;visible:record.canShade && record.active;kind:"shade";onActivated:manager.shade(record.id)
+                              HoverHandler {enabled:manager.finderPreferences.balloons;onHoveredChanged:desktop.hoverBalloon(parent,hovered,"collapse-box",6,6)}}
                 }
             }
             ClientSurface {
@@ -2127,6 +2142,8 @@ Rectangle {
             property bool submenuRow: false
             width:parent?parent.width:200;height:modelData.separator?6:16
             readonly property bool blinking:desktop.blinkFlashes>0 && desktop.blinkRow===objectName
+            onLitChanged:if(!blinking)desktop.menuBalloon(row,lit)
+            Component.onDestruction:desktop.hoverBalloon(row,false,"",0,0)
             readonly property bool lit:!modelData.separator && modelData.enabled!==false && (blinking ? desktop.blinkFlashes%2===1 : ((desktop.menuKeyboardMode ? (submenuRow ? desktop.navigatingSubmenu && index===desktop.submenuSelection : !desktop.navigatingSubmenu && index===desktop.menuSelection) : entryMouse.containsMouse) ||
                 (!submenuRow && Boolean(modelData.children) && desktop.openSubmenu===index)))
             color:lit?desktop.menuAccent:"transparent"
@@ -2922,6 +2939,31 @@ Rectangle {
     }
     Connections {target:manager.finderPreferences;function onChanged(){desktop.applyDesktopView()}}
     Item {Component.onCompleted:desktop.applyDesktopView()}
+    // Help ▸ Show Balloons: one balloon for whatever the pointer is over.
+    Balloon {id:balloonHelp}
+    property var balloonOwner:null
+    function hoverBalloon(item, hovered, what, px, py) {
+        if(!manager.finderPreferences.balloons || !hovered || !what){
+            if(balloonOwner===item){balloonOwner=null;balloonHelp.text=""}
+            return
+        }
+        const words=manager.finderPreferences.balloonText(what)
+        if(!words.text){if(balloonOwner===item){balloonOwner=null;balloonHelp.text=""};return}
+        balloonOwner=item
+        balloonHelp.target=item.mapToItem(desktop,px,py)
+        balloonHelp.title=words.title;balloonHelp.text=words.text
+    }
+    // A menu row's balloon: its command's, or the desktop's own items' (by action).
+    function menuBalloon(row, lit) {
+        const entry=row.modelData
+        const what=entry.command || ({"lock-screen":"special.lock-screen","quit":"special.log-out","game-mode":"game-mode","about":"about"})[entry.action] || ""
+        hoverBalloon(row, lit && !menuKeyboardMode, what, row.width, row.height/2)
+    }
+    Connections {target:manager.finderPreferences;function onChanged(){if(!manager.finderPreferences.balloons){desktop.balloonOwner=null;balloonHelp.text=""}}}
+    function iconBalloon(entry) {
+        if(entry.entryKey==="volume")return "startup-disk"
+        return ({trash:"trash",disk:"disk",folder:"folder",application:"application",launcher:"application",link:"alias"})[entry.entryKind] || "document"
+    }
     PreferencesWindow {
         id:preferencesWindow
         preferences:manager.finderPreferences

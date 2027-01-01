@@ -1,5 +1,6 @@
 #include "finder_window.hpp"
 #include "finder_preferences.hpp"
+#include "balloon_help.hpp"
 #include "view_options_dialog.hpp"
 #include <QDirIterator>
 #include <QFutureWatcher>
@@ -1323,7 +1324,7 @@ FinderWindow::FinderWindow(QString root, QString profile, QString directory, QWi
     auto *help = menuBar()->addMenu("Help");
     // 9.2.2's Help menu; the desktop shows its Help Center. About Finder is this Finder's own.
     action(help, "Help Center", "helpCenter", {}, [this] { askDesktop("FinderCommand", {"help"}); });
-    action(help, "Show Balloons", "showBalloons", {}, [] {})->setEnabled(false);
+    action(help, "Show Balloons", "showBalloons", {}, [this] { m_preferences->setBalloons(!m_preferences->balloons()); });
     action(help, "Mac Help", "macHelp", QKeySequence(Qt::CTRL | Qt::Key_Question), [this] { askDesktop("FinderCommand", {"help"}); });
     action(help, "About Finder…", "about", {},
            [this]
@@ -1444,6 +1445,25 @@ FinderWindow::FinderWindow(QString root, QString profile, QString directory, QWi
         {"back", {QKeySequence(Qt::ALT | Qt::Key_Left), QKeySequence(Qt::Key_Backspace)}},
         {"forward", {QKeySequence(Qt::ALT | Qt::Key_Right)}},
         {"parent", {QKeySequence(Qt::ALT | Qt::Key_Up)}}};
+    for (const auto &[name, id] : commands)
+        m_balloonIds.insert(name, id);
+    for (auto *menu : menuBar()->findChildren<QMenu *>())
+    {
+        connect(menu, &QMenu::hovered, this, [this, menu](QAction *a)
+        {
+            if (!m_preferences->balloons() || !a || a->isSeparator())
+                return BalloonTip::hideBalloon();
+            const auto [title, text] = BalloonHelp::balloonText(m_balloonIds.value(a->objectName()), true);
+            const auto row = menu->actionGeometry(a);
+            BalloonTip::showAt(menu->mapToGlobal(QPoint(row.right(), row.center().y())), title, text, menu);
+        });
+        connect(menu, &QMenu::aboutToHide, this, [] { BalloonTip::hideBalloon(); });
+    }
+    for (auto *view : {static_cast<QAbstractItemView *>(m_icons), static_cast<QAbstractItemView *>(m_list)})
+    {
+        view->viewport()->setMouseTracking(true);
+        view->viewport()->installEventFilter(this);
+    }
     for (const auto &[name, id] : commands)
         if (auto *a = findChild<QAction *>(name))
         {
@@ -2097,6 +2117,33 @@ void FinderWindow::arrangeBy(const QString &order)
     m_icons->setMovement(movement);
     saveState();
 }
+bool FinderWindow::eventFilter(QObject *watched, QEvent *event)
+{
+    if (m_preferences && m_preferences->balloons())
+    {
+        auto *view = watched == m_icons->viewport() ? static_cast<QAbstractItemView *>(m_icons)
+                     : watched == m_list->viewport() ? static_cast<QAbstractItemView *>(m_list) : nullptr;
+        if (view && event->type() == QEvent::MouseMove)
+            itemBalloon(view, static_cast<QMouseEvent *>(event)->position().toPoint());
+        else if (view && event->type() == QEvent::Leave)
+            BalloonTip::hideBalloon();
+    }
+    return QMainWindow::eventFilter(watched, event);
+}
+// The balloon for the item under the pointer: a folder, document, application, alias or disk.
+void FinderWindow::itemBalloon(QAbstractItemView *view, QPoint at)
+{
+    const auto index = view->indexAt(at).siblingAtColumn(0);
+    if (!index.isValid())
+        return BalloonTip::hideBalloon();
+    const QFileInfo info(m_model->filePath(index));
+    const auto kind = info.isSymLink() ? "alias"
+                      : info.isDir() ? (QStorageInfo(info.absoluteFilePath()).rootPath() == info.absoluteFilePath() ? "disk" : "folder")
+                      : info.isExecutable() || info.suffix() == "desktop" ? "application" : "document";
+    const auto [title, text] = BalloonHelp::balloonText(kind, true);
+    const auto rect = view->visualRect(index);
+    BalloonTip::showAt(view->viewport()->mapToGlobal(QPoint(rect.center().x(), rect.top() + 4)), title, text, this);
+}
 void FinderWindow::showViewOptions()
 {
     const auto kind = m_viewKind;
@@ -2113,6 +2160,10 @@ void FinderWindow::showViewOptions()
 // Preferences changed (here, on the desktop or in another Finder window).
 void FinderWindow::applyPreferences()
 {
+    if (!m_preferences->balloons())
+        BalloonTip::hideBalloon();
+    if (auto *balloons = findChild<QAction *>("showBalloons"))
+        balloons->setText(m_preferences->balloons() ? "Hide Balloons" : "Show Balloons");
     SpringLoading::enabled = m_preferences->springLoaded();
     SpringLoading::delay = m_preferences->springDelayMs();
     static_cast<LabelledFileModel *>(m_model)->setLabelNames(m_preferences->labelNames());

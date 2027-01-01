@@ -3728,8 +3728,36 @@ class DesktopTests : public QObject
         run("show-balloons");
         QVERIFY(preferences->balloons());
         QCOMPARE(rows(6).at(1), QString("Hide Balloons\t"));
+        // Pointing at the Trash with balloons on: its balloon, tail towards it.
+        auto *balloon = desktop->findChild<QQuickItem *>("balloon-help");
+        QVERIFY(balloon);
+        QVERIFY(!balloon->isVisible());
+        view.grabWindow();
+        auto *trash = visualItem(view.contentItem(), "desktop-entry-Trash");
+        QVERIFY(trash);
+        const auto trashCentre = trash->mapToScene(QPointF(trash->width() / 2, 20)).toPoint();
+        QTest::mouseMove(&view, trashCentre - QPoint(200, 200));
+        QTest::mouseMove(&view, trashCentre);
+        QTRY_VERIFY(balloon->isVisible());
+        QVERIFY(balloon->property("text").toString().contains("drag it here"));
+        QCOMPARE(balloon->property("title").toString(), QString("Trash"));
+        // The Trash is at the right edge: the balloon turns to keep on screen.
+        QVERIFY(balloon->property("tailRight").toBool());
+        QVERIFY(balloon->x() + balloon->width() <= view.width());
+        QTest::qWait(50);
+        QVERIFY(view.grabWindow().save(artifacts + "balloon-trash.png"));
+        QTest::mouseMove(&view, QPoint(300, 400));
+        QTRY_VERIFY(!balloon->isVisible());
+        QCOMPARE(preferences->balloonText("file.new-folder").value("text").toString(),
+                 QString("Makes a new, empty folder in the window in front, or on the desktop."));
+        QCOMPARE(preferences->balloonText("help.show-balloons").value("text").toString(), QString("Turns Balloon Help off."));
         run("show-balloons");
         QVERIFY(!preferences->balloons());
+        QCOMPARE(preferences->balloonText("help.show-balloons").value("text").toString(),
+                 QString("Turns Balloon Help on: point at something to see what it is."));
+        QTest::mouseMove(&view, trashCentre);
+        QTest::qWait(100);
+        QVERIFY(!balloon->isVisible());
 
         // The desktop's View Options: kept arranged by size (the largest first), then small icons.
         auto *options = desktop->findChild<QObject *>("desktop-view-options");
