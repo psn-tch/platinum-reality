@@ -38,10 +38,10 @@ FinderPreferences::FinderPreferences(QString profile, QObject *parent)
     const auto reload = [this]
     {
         const auto before = std::tuple(m_simpleFinder, m_springLoaded, m_springDelay, m_gridSpacing, m_balloons,
-                                       m_labelNames, m_standard, m_desktop);
+                                       m_labelNames, m_standard, m_desktop, m_desktopButtons);
         load();
         if (before != std::tuple(m_simpleFinder, m_springLoaded, m_springDelay, m_gridSpacing, m_balloons,
-                                 m_labelNames, m_standard, m_desktop))
+                                 m_labelNames, m_standard, m_desktop, m_desktopButtons))
         {
             ++m_revision;
             emit changed();
@@ -156,6 +156,11 @@ void FinderPreferences::setGridSpacing(const QString &spacing)
     if (checked != m_gridSpacing)
         m_gridSpacing = checked, save();
 }
+void FinderPreferences::setDesktopButtons(bool on)
+{
+    if (on != m_desktopButtons)
+        m_desktopButtons = on, save();
+}
 void FinderPreferences::setBalloons(bool on)
 {
     if (on != m_balloons)
@@ -196,6 +201,7 @@ void FinderPreferences::load()
             m_springDelay = object.contains("springDelay") ? qBound(0, object.value("springDelay").toInt(), 4) : 4;
             m_gridSpacing = pick(object.value("gridSpacing"), {"tight", "wide"}, "wide");
             m_balloons = flag(object, "balloons", false);
+            m_desktopButtons = flag(object, "desktopButtons", false);
             m_labelNames = defaultLabelNames();
             const auto names = object.value("labelNames").toList();
             for (int i = 0; i < 7 && i < names.size(); ++i)
@@ -222,6 +228,7 @@ void FinderPreferences::save()
                              {"springDelay", m_springDelay},
                              {"gridSpacing", m_gridSpacing},
                              {"balloons", m_balloons},
+                             {"desktopButtons", m_desktopButtons},
                              {"labelNames", m_labelNames},
                              {"standardViews", m_standard},
                              {"desktopView", m_desktop}};

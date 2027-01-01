@@ -27,6 +27,8 @@ class FinderPreferences final : public QObject
     // The desktop's View Options: its own once changed there, else the Standard icon view's; with
     // standard: true while it follows the Standard view.
     Q_PROPERTY(QVariantMap desktopView READ desktopView NOTIFY changed)
+    // View ▸ as Buttons with the desktop in front: its icons on buttons that open with one click.
+    Q_PROPERTY(bool desktopButtons READ desktopButtons WRITE setDesktopButtons NOTIFY changed)
   public:
     explicit FinderPreferences(QString profile, QObject *parent = nullptr);
     int revision() const { return m_revision; }
@@ -52,6 +54,8 @@ class FinderPreferences final : public QObject
     Q_INVOKABLE QVariantMap standardView(const QString &kind) const;
     Q_INVOKABLE void setStandardView(const QString &kind, const QVariantMap &options);
     QVariantMap desktopView() const;
+    bool desktopButtons() const { return m_desktopButtons; }
+    void setDesktopButtons(bool on);
     Q_INVOKABLE void setDesktopView(const QVariantMap &options);
     // View Options ▸ Set to Standard Views.
     Q_INVOKABLE void setDesktopStandard();
@@ -71,7 +75,7 @@ class FinderPreferences final : public QObject
     void save();
     QString m_profile;
     QFileSystemWatcher m_watcher;
-    bool m_simpleFinder = false, m_springLoaded = true, m_balloons = false;
+    bool m_simpleFinder = false, m_springLoaded = true, m_balloons = false, m_desktopButtons = false;
     int m_springDelay = 4;
     QString m_gridSpacing = "wide";
     QStringList m_labelNames;

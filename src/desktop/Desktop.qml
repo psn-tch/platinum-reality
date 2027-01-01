@@ -350,6 +350,7 @@ Rectangle {
         else if(action==="print")manager.printing.printFiles(desktopFiles.selectedPaths())
         else if(action==="page-setup")pageSetupDialog.edit()
         else if(action==="finder-preferences")preferencesWindow.show()
+        else if(action==="view-as")manager.finderPreferences.desktopButtons=applicationId==="buttons"
         else if(action==="view-options")desktopViewOptions.edit()
         else if(action==="show-balloons")manager.finderPreferences.balloons=!manager.finderPreferences.balloons
         else if(action==="print-desktop")manager.printing.printListing("Desktop",desktopFiles.listingSummary(),desktopFiles.listing())
@@ -936,8 +937,8 @@ Rectangle {
         // The 9.2.2 Finder's View menu with the desktop in front: the desktop is icons or buttons, never a
         // list or a window, and has no columns.
         if(kind==="desktop-view")return [
-            {text:"as Icons",command:"view.as-icons",action:"view-as",id:"icons",name:"view-as-icons",checked:true},
-            {text:"as Buttons",command:"view.as-buttons",action:"view-as",id:"buttons",name:"view-as-buttons",enabled:false},
+            {text:"as Icons",command:"view.as-icons",action:"view-as",id:"icons",name:"view-as-icons",checked:!manager.finderPreferences.desktopButtons},
+            {text:"as Buttons",command:"view.as-buttons",action:"view-as",id:"buttons",name:"view-as-buttons",checked:manager.finderPreferences.desktopButtons},
             {text:"as List",command:"view.as-list",action:"none",enabled:false},
             {separator:true,action:"separator"},
             {text:"as Window",action:"none",enabled:false},
@@ -1683,6 +1684,17 @@ Rectangle {
             z:desktopFiles.dragging && desktopEntry.isSelected ? 10000 : 0
             readonly property bool small:desktopFiles.itemSize.height<40
             x:itemX;y:itemY;width:desktopFiles.itemSize.width;height:desktopFiles.itemSize.height
+            // View ▸ as Buttons: a raised square button behind the icon, as 9.2.2 draws the desktop's buttons.
+            Rectangle {
+                objectName:"desktop-button-"+desktopEntry.entryName
+                visible:manager.finderPreferences.desktopButtons && !desktopEntry.small
+                x:(parent.width-width)/2;y:-2;width:46;height:43
+                color:desktopEntry.isSelected && manager.desktopActive ? "#7a7aa6" : "#ddd";border.color:"black"
+                Rectangle {x:1;y:1;width:parent.width-3;height:1;color:desktopEntry.isSelected && manager.desktopActive ? "#555577" : "white"}
+                Rectangle {x:1;y:1;width:1;height:parent.height-3;color:desktopEntry.isSelected && manager.desktopActive ? "#555577" : "white"}
+                Rectangle {x:2;y:parent.height-2;width:parent.width-3;height:1;color:"#888"}
+                Rectangle {x:parent.width-2;y:2;width:1;height:parent.height-3;color:"#888"}
+            }
             DesktopIcon {
                 x:desktopEntry.small ? -9 : (parent.width-width)/2;y:desktopEntry.small ? -8 : 3
                 scale:desktopEntry.small ? 0.5 : 1
@@ -1723,7 +1735,9 @@ Rectangle {
                     if(!moved && Math.abs(p.x-pressPointer.x)+Math.abs(p.y-pressPointer.y)<6)return
                     moved=true;desktopFiles.moveSelected(Math.round(p.x-previousPointer.x),Math.round(p.y-previousPointer.y));desktopFiles.updateDropTarget(Math.round(p.x),Math.round(p.y));manager.updateDesktopDragTarget(Math.round(p.x),Math.round(p.y));previousPointer=p
                 }
-                onReleased:function(mouse){if(mouse.button!==Qt.LeftButton)return;if(moved){let p=mapToItem(desktop,mouse.x,mouse.y);manager.finishDesktopDrag(Math.round(p.x),Math.round(p.y),Boolean(mouse.modifiers & (Qt.AltModifier|Qt.ControlModifier)))}else desktopFiles.cancelDrag()}
+                onReleased:function(mouse){if(mouse.button!==Qt.LeftButton)return;if(moved){let p=mapToItem(desktop,mouse.x,mouse.y);manager.finishDesktopDrag(Math.round(p.x),Math.round(p.y),Boolean(mouse.modifiers & (Qt.AltModifier|Qt.ControlModifier)))}else{desktopFiles.cancelDrag()
+                    // A button opens with one click.
+                    if(manager.finderPreferences.desktopButtons && !(mouse.modifiers & Qt.ShiftModifier))desktopFiles.openSelected()}}
                 onCanceled:desktopFiles.cancelDrag()
                 onDoubleClicked:function(mouse){const at=mapToItem(desktop,mouse.x,mouse.y);if(desktop.selectDesktopAt(at.x,at.y)){desktopFiles.select(desktopEntry.entryKey);desktopFiles.openSelected()}}
             }

@@ -3707,6 +3707,17 @@ class DesktopTests : public QObject
         QCOMPARE(labelTexts(), (QStringList{"None", "Essential", "Hot", "In Progress", "Cool", "Personal", "Project 1", "Project 2"}));
         preferences->setLabelName(2, "  Urgent  ");
         QCOMPARE(labelTexts().at(2), QString("Urgent"));
+        // View ▸ as Buttons: the desktop's icons on buttons.
+        QVERIFY(QMetaObject::invokeMethod(desktop, "dispatchShellCommand", Q_ARG(QVariant, "view-as"), Q_ARG(QVariant, "buttons")));
+        QVERIFY(preferences->desktopButtons());
+        view.grabWindow();
+        QQuickItem *button = nullptr;
+        QTRY_VERIFY((button = visualItem(view.contentItem(), "desktop-button-Trash")) && button->isVisible());
+        QTest::qWait(50);
+        QVERIFY(view.grabWindow().save(artifacts + "desktop-as-buttons.png"));
+        QVERIFY(QMetaObject::invokeMethod(desktop, "dispatchShellCommand", Q_ARG(QVariant, "view-as"), Q_ARG(QVariant, "icons")));
+        QVERIFY(!preferences->desktopButtons());
+        QTRY_VERIFY(!button->isVisible());
 
         // Simple Finder: 9.2.2's shorter menus, and no keys in them or working.
         preferences->setSimpleFinder(true);
