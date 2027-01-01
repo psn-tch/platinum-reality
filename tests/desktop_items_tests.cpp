@@ -123,7 +123,8 @@ class DesktopItemsTests : public QObject
         QCOMPARE(items.selectionLabel(), 0);
         QVERIFY(items.labelSelected(5));
         QCOMPARE(items.data(named(items, "report.txt"), DesktopItems::LabelColorRole).toString(), QString("#0000d3"));
-        QCOMPARE(items.selectedDetails().value("label").toString(), QString("Blue"));
+        // 9.2.2's name for the blue label (Preferences ▸ Labels renames it).
+        QCOMPARE(items.selectedDetails().value("label").toString(), QString("Personal"));
         // Kept with the file itself.
         char value[4]{};
         QCOMPARE(int(getxattr(QFile::encodeName(report).constData(), "user.platinum.label", value, 3)), 1);
