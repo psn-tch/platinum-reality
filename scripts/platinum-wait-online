@@ -6,7 +6,8 @@
 # is routable or 30 seconds have passed. Tests name stand-ins for /sys/class/net and the waiter.
 net=${PLATINUM_WAIT_ONLINE_NET:-/sys/class/net}
 waiter=${PLATINUM_WAIT_ONLINE_WAITER:-/usr/lib/systemd/systemd-networkd-wait-online}
-deadline=$(( $(date +%s) + ${PLATINUM_WAIT_ONLINE_SECONDS:-30} ))
+# In milliseconds (GNU date): whole seconds ended a wait up to a second early, by when in its second it began.
+deadline=$(( $(date +%s%3N) + ${PLATINUM_WAIT_ONLINE_SECONDS:-30} * 1000 ))
 while :; do
     set -- --any --operational-state=routable --timeout=1
     found=
@@ -19,7 +20,7 @@ while :; do
     else
         sleep 1
     fi
-    if [ "$(date +%s)" -ge "$deadline" ]; then
+    if [ "$(date +%s%3N)" -ge "$deadline" ]; then
         echo "No network device came online within ${PLATINUM_WAIT_ONLINE_SECONDS:-30} seconds." >&2
         exit 1
     fi

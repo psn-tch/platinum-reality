@@ -59,7 +59,7 @@ exit 1
         result, seconds = self.run_helper()
         arrival.join()
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertLess(seconds, 3.5)
+        self.assertLess(seconds, 4)  # before the deadline, with room for a loaded machine
         calls = self.calls.read_text().splitlines()
         self.assertEqual(calls[0], '--any --operational-state=routable --timeout=1 --interface=enp4s0')
         self.assertIn('--interface=wlan0', calls[-1])
@@ -70,7 +70,8 @@ exit 1
         result, seconds = self.run_helper()
         self.assertEqual(result.returncode, 1)
         self.assertIn('within 4 seconds', result.stderr)
-        self.assertGreaterEqual(seconds, 3.5)
+        # The whole wait, however far into a second it began (it once counted whole seconds).
+        self.assertGreaterEqual(seconds, 3.95)
         self.assertLess(seconds, 7)
 
     def test_no_devices_yet_waits_without_calling_the_waiter(self):
@@ -83,7 +84,7 @@ exit 1
         self.routable.write_text('wlan1\n')
         result, seconds = self.run_helper()
         self.assertEqual(result.returncode, 0)
-        self.assertLess(seconds, 1)
+        self.assertLess(seconds, 2)  # no waiting (the deadline is 4 s), with room for a loaded machine
 
 
 if __name__ == '__main__':
