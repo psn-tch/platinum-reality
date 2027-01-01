@@ -1,6 +1,10 @@
 #include <QPlainTextEdit>
 #include <QClipboard>
 #include "finder/menu_shortcuts.hpp"
+#include "finder/finder_preferences.hpp"
+#include "finder/view_options_dialog.hpp"
+#include <QCheckBox>
+#include <QRadioButton>
 #include "appearance/interface_font.hpp"
 #include "editor/editor_window.hpp"
 #include "finder/file_drag.hpp"
@@ -104,7 +108,8 @@ class GuiTests : public QObject
         auto *model=qobject_cast<QFileSystemModel*>(view->model());QVERIFY(model);
         auto *header=view->header();QCOMPARE(header->height(),21);
         QCOMPARE(header->sectionSize(0),214);QCOMPARE(header->logicalIndex(1),3);
-        QCOMPARE(view->iconSize(),QSize(16,16));QCOMPARE(model->columnCount(),4);
+        // 9.2.2's columns: QFileSystemModel's four, then Date Created, Label, Comments and Version.
+        QCOMPARE(view->iconSize(),QSize(16,16));QCOMPARE(model->columnCount(),8);
         const auto index=model->index(root.path()+"/One");QVERIFY(index.isValid());
         QTRY_COMPARE(view->visualRect(index).height(),19);
         const auto check=[&](int column,QColor field) {
@@ -581,6 +586,122 @@ class GuiTests : public QObject
         QCOMPARE(Aliases::list(LauncherItems::folder(profile.path())).size(), 1);
         QCOMPARE(QDir(Favorites::folder(profile.path())).entryList(QDir::AllEntries | QDir::Hidden | QDir::System | QDir::NoDotAndDotDot).size(), 1);
     }
+    // View ▸ as Buttons, Arrange, View Options… and Preferences in a Finder window (Lily Hewitt, 2026-12-31), as
+    // her 9.2.2 VM's Finder: buttons open with one click; a window's own options make its views Custom until Set to
+    // Standard Views; the Standard list's columns follow Preferences; Simple Finder's menus; the labels' names.
+    void finderViewsViewOptionsAndSimpleFinderFollow922()
+    {
+        QTemporaryDir root, profile;
+        {
+            QFile big(root.path() + "/Big.txt"), small(root.path() + "/Small.txt");
+            QVERIFY(big.open(QIODevice::WriteOnly) && big.write(QByteArray(8192, 'b')) == 8192);
+            QVERIFY(small.open(QIODevice::WriteOnly) && small.write("s") == 1);
+        }
+        QVERIFY(QDir(root.path()).mkdir("Folder"));
+        QPointer<FinderWindow> window = new FinderWindow(root.path(), profile.path(), root.path());
+        const auto cleanup = qScopeGuard([&] { delete window; });
+        window->show();
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+        QTRY_VERIFY(window->directoryState().value("loaded").toBool());
+        auto *icons = window->findChild<FolderIcons *>();
+        auto *list = window->findChild<FolderList *>();
+        auto *model = qobject_cast<QFileSystemModel *>(icons->model());
+        QVERIFY(icons && list && model);
+        const auto artifacts = QCoreApplication::applicationDirPath() + "/artifacts/";
+        // as Buttons: the icons on buttons.
+        window->findChild<QAction *>("buttons")->trigger();
+        QCOMPARE(window->view(), QString("button"));
+        QVERIFY(icons->property("platinumButtons").toBool());
+        QVERIFY(icons->isVisible());
+        QVERIFY(window->grab().save(artifacts + "finder-as-buttons.png"));
+        // Arrange ▸ by Size: the largest first.
+        window->findChild<QAction *>("arrange-size")->trigger();
+        QTRY_VERIFY(icons->visualRect(model->index(root.path() + "/Big.txt")).x() <
+                        icons->visualRect(model->index(root.path() + "/Small.txt")).x() ||
+                    icons->visualRect(model->index(root.path() + "/Big.txt")).y() <
+                        icons->visualRect(model->index(root.path() + "/Small.txt")).y());
+        // This window's own options: small icons, names beside them; Custom until Set to Standard Views.
+        QVERIFY(!window->customViews());
+        window->setViewOptions("button", {{"arrangement", "grid"}, {"size", "small"}});
+        QVERIFY(window->customViews());
+        QCOMPARE(icons->iconSize(), QSize(16, 16));
+        QCOMPARE(icons->viewMode(), QListView::ListMode);
+        QCOMPARE(icons->movement(), QListView::Snap);
+        window->setStandardViews();
+        QVERIFY(!window->customViews());
+        QCOMPARE(icons->iconSize(), QSize(32, 32));
+        QCOMPARE(icons->viewMode(), QListView::IconMode);
+        // The Standard list, changed in Preferences (by the desktop): Date Created and Label shown, large icons.
+        window->findChild<QAction *>("list")->trigger();
+        QCOMPARE(window->view(), QString("list"));
+        QVERIFY(list->isColumnHidden(4));
+        FinderPreferences preferences(profile.path());
+        preferences.setStandardView("list", {{"iconSize", "large"}, {"columns", QVariantMap{{"modified", true}, {"created", true},
+                                              {"size", true}, {"kind", true}, {"label", true}}}});
+        QTRY_VERIFY(!list->isColumnHidden(4));
+        QVERIFY(!list->isColumnHidden(5));
+        QVERIFY(list->isColumnHidden(6));
+        QCOMPARE(list->iconSize(), QSize(32, 32));
+        QCOMPARE(model->headerData(4, Qt::Horizontal).toString(), QString("Date Created"));
+        QCOMPARE(model->headerData(2, Qt::Horizontal).toString(), QString("Kind"));
+        QCOMPARE(list->header()->visualIndex(4), 2);
+        // 9.2.2 calls the list's Arrange "Sort List".
+        QCOMPARE(window->findChild<QMenu *>("arrangeSubmenu")->title(), QString("Sort List"));
+        // Today's files say so.
+        QTRY_VERIFY(model->data(model->index(root.path() + "/Big.txt").siblingAtColumn(3)).toString().startsWith("Today, "));
+        QVERIFY(window->grab().save(artifacts + "finder-list-columns.png"));
+        // Simple Finder: 9.2.2's short File menu, no command keys.
+        auto *file = window->menuBar()->actions().at(0)->menu();
+        QVERIFY(file);
+        const auto names = [&](QMenu *menu)
+        {
+            QStringList shown;
+            for (auto *a : menu->actions())
+                shown << (a->isSeparator() ? QString("-") : a->text());
+            return shown;
+        };
+        QVERIFY(!window->findChild<QAction *>("newFolder")->shortcuts().isEmpty());
+        preferences.setSimpleFinder(true);
+        QTRY_COMPARE(names(file), (QStringList{"New Folder", "Open", "Close Window", "-", "Duplicate", "-", "Find…",
+                                               "Search Internet…"}));
+        QVERIFY(window->findChild<QAction *>("newFolder")->shortcuts().isEmpty());
+        preferences.setSimpleFinder(false);
+        QTRY_VERIFY2(names(file).contains("Make Alias"), qPrintable(names(file).join("|")));
+        QCOMPARE(names(file).first(), QString("New Folder"));
+        QVERIFY(!window->findChild<QAction *>("newFolder")->shortcuts().isEmpty());
+        // Labels named as Preferences names them; spring-loaded folders off.
+        preferences.setLabelName(2, "Urgent");
+        QTRY_COMPARE(window->findChild<QAction *>("label2")->text(), QString("Urgent"));
+        preferences.setSpringLoaded(false);
+        QTRY_VERIFY(!SpringLoading::enabled);
+        preferences.setSpringLoaded(true);
+        preferences.setSpringDelay(0);
+        QTRY_COMPARE(SpringLoading::delay, 300);
+        preferences.setSpringDelay(4);
+        QTRY_COMPARE(SpringLoading::delay, 1000);
+        // The View Options window itself: a change makes the views Custom; Set to Standard Views goes back.
+        ViewOptionsDialog dialog("Documents", QIcon(), "list", preferences.standardView("list"), true,
+                                 preferences.standardView("list"), window);
+        dialog.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&dialog));
+        QVERIFY(dialog.standard());
+        QCOMPARE(dialog.findChild<QLabel *>("viewOptionsViews")->text(), QString("<b>Views:</b> Standard"));
+        QVERIFY(dialog.grab().save(artifacts + "finder-view-options-list.png"));
+        dialog.findChild<QCheckBox *>("viewOptionsColumn-comments")->click();
+        QVERIFY(!dialog.standard());
+        QVERIFY(dialog.options().value("columns").toMap().value("comments").toBool());
+        QCOMPARE(dialog.findChild<QLabel *>("viewOptionsViews")->text(), QString("<b>Views:</b> Custom"));
+        dialog.findChild<QPushButton *>("viewOptionsSetStandard")->click();
+        QVERIFY(dialog.standard());
+        QVERIFY(dialog.options().value("columns").toMap().value("label").toBool());
+        ViewOptionsDialog iconsDialog("Documents", QIcon(), "icon", preferences.standardView("icon"), true,
+                                      preferences.standardView("icon"), window);
+        iconsDialog.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&iconsDialog));
+        QVERIFY(iconsDialog.grab().save(artifacts + "finder-view-options-icon.png"));
+        iconsDialog.findChild<QRadioButton *>("viewOptionsArrange-keep")->click();
+        QCOMPARE(iconsDialog.options().value("arrangement").toString(), QString("keep"));
+    }
     void labelsColourItemsAndShowInGetInfo()
     {
         // File ▸ Label (Mac OS 9): None and seven colours, kept with the file.
@@ -599,7 +720,8 @@ class GuiTests : public QObject
         icons->selectionModel()->select(model->index(path), QItemSelectionModel::ClearAndSelect);
         auto *red = window->findChild<QAction *>("label2");
         QVERIFY(red);
-        QCOMPARE(red->text(), QString("Red"));
+        // 9.2.2's name for the red label (Preferences ▸ Labels).
+        QCOMPARE(red->text(), QString("Hot"));
         red->trigger();
         QCOMPARE(FileLabels::label(path, profile.path()), 2);
         QTRY_COMPARE(model->data(model->index(path), Qt::ForegroundRole).value<QColor>(), QColor("#dd0907"));
@@ -615,7 +737,7 @@ class GuiTests : public QObject
             for (auto *w : QApplication::topLevelWidgets())
                 if (w->objectName() == "infoWindow" && w->isVisible()) return w;
             return nullptr; }()));
-        QCOMPARE(info->findChild<QLabel *>("infoLabel")->text(), QString("Red"));
+        QCOMPARE(info->findChild<QLabel *>("infoLabel")->text(), QString("Hot"));
         info->close();
         // None removes it.
         window->findChild<QAction *>("label0")->trigger();

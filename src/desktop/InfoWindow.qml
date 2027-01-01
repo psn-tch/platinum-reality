@@ -24,7 +24,8 @@ FocusScope {
         : [["Kind", details.kindLabel]].concat(details.original !== undefined ? [["Original", details.original]]
                                                                               : [["Size", details.size]],
               [["Where", details.where], ["Created", details.created], ["Modified", details.modified]],
-              details.label !== undefined ? [["Label", details.label]] : [])
+              details.label !== undefined ? [["Label", details.labelIndex > 0 && typeof manager !== "undefined" && manager && manager.finderPreferences
+                                                  ? manager.finderPreferences.labelNames[details.labelIndex - 1] : details.label]] : [])
     Keys.onEscapePressed: info.closeRequested()
     Rectangle {
         anchors.fill: parent

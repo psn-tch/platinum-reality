@@ -5,7 +5,8 @@
 // File labels, as Mac OS 9's Label menu: none or one of seven colours, kept with the file as
 // the extended attribute user.platinum.label ("1" to "7"). On a filesystem without extended
 // attributes (some USB sticks, network shares) the label is kept in the profile's labels.json
-// instead, by absolute path. The colours are Mac OS 9's defaults; the names are the colours'.
+// instead, by absolute path. The colours and names are Mac OS 9's defaults; the names can be changed in
+// Preferences ▸ Labels (FinderPreferences::labelNames).
 namespace FileLabels
 {
 struct Label

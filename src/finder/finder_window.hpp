@@ -22,7 +22,9 @@ class SpringLoading
     void hover(QPoint at);
     void cancel();
     std::function<void(QString)> opened;
-    static constexpr int delay = 1000;
+    // Preferences ▸ Spring-loaded folders, for every Finder window in this process.
+    static inline bool enabled = true;
+    static inline int delay = 1000;
 
   private:
     QAbstractItemView *m_view;
@@ -83,6 +85,18 @@ class FinderWindow final : public QMainWindow
         return m_directory;
     }
     void setViewMode(bool list);
+    // View ▸ as Icons, as Buttons, as List: "icon", "button" or "list".
+    void setView(const QString &kind);
+    QString view() const
+    {
+        return m_viewKind;
+    }
+    // View Options: this window's own for a kind once changed there, else the Standard view's (Preferences).
+    QVariantMap viewOptions(const QString &kind) const;
+    bool customViews() const;
+    void setViewOptions(const QString &kind, const QVariantMap &options);
+    // View Options ▸ Set to Standard Views.
+    void setStandardViews();
     // Names starting with a dot: shown in every Finder window or in none (View > Show Hidden
     // Files), and remembered in the profile's finder.ini.
     void setShowHidden(bool show);
@@ -151,4 +165,17 @@ class FinderWindow final : public QMainWindow
     // Open Get Info windows by item path: asking again brings the same window forward.
     QMap<QString, QPointer<QWidget>> m_infoWindows;
     QList<QAction *> m_powerActions;
+    // Edit ▸ Preferences…, shared with the desktop and every Finder window (finder-preferences.json).
+    class FinderPreferences *m_preferences = nullptr;
+    QString m_viewKind = "icon";
+    bool m_powerAvailable = false;
+    // The menus' commands in 9.2.2's order ("-" a line), and Simple Finder's shorter ones.
+    QList<std::tuple<QMenu *, QStringList, QStringList>> m_menuOrders;
+    QHash<QMenu *, QList<QAction *>> m_menuActions;
+    void applyView();
+    void applyPreferences();
+    void layOutMenus();
+    // View ▸ Arrange (icons and buttons) or Sort List (a list), by name, date, size, kind or label.
+    void arrangeBy(const QString &order);
+    void showViewOptions();
 };

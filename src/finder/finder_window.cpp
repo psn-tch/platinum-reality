@@ -1,4 +1,9 @@
 #include "finder_window.hpp"
+#include "finder_preferences.hpp"
+#include "view_options_dialog.hpp"
+#include <QDirIterator>
+#include <QFutureWatcher>
+#include <sys/xattr.h>
 #include "menu_shortcuts.hpp"
 #include <QJsonArray>
 #include <QMimeDatabase>
@@ -99,6 +104,14 @@ class FolderIconDelegate final : public QStyledItemDelegate
 {
   public:
     explicit FolderIconDelegate(QListView *view) : QStyledItemDelegate(view),m_view(view) {}
+    QSize sizeHint(const QStyleOptionViewItem &option,const QModelIndex &index) const override
+    {
+        auto size=QStyledItemDelegate::sizeHint(option,index);
+        // A button is taller and wider than its icon (paint()).
+        if(m_view->property("platinumButtons").toBool() && m_view->viewMode()==QListView::IconMode)
+            size+=QSize(12,12);
+        return size;
+    }
     void paint(QPainter *painter,const QStyleOptionViewItem &option,const QModelIndex &index) const override
     {
         auto styled=option;initStyleOption(&styled,index);
@@ -108,6 +121,24 @@ class FolderIconDelegate final : public QStyledItemDelegate
         if(highlight && !styled.icon.isNull())
             styled.icon=selectedFolderIcon(styled.icon,styled.decorationSize,m_view->devicePixelRatioF());
         auto *style=styled.widget ? styled.widget->style() : QApplication::style();
+        // View ▸ as Buttons (9.2.2): the icon on a raised square button, its name below; one click opens it.
+        if(m_view->property("platinumButtons").toBool() && m_view->viewMode()==QListView::IconMode){
+            // The icon's place is the button's size, so the icon sits in it and the name clears it.
+            styled.decorationSize+=QSize(12,10);
+            styled.rect.adjust(0,2,0,0);
+            const QRect button=style->subElementRect(QStyle::SE_ItemViewItemDecoration,&styled,styled.widget);
+            painter->save();
+            painter->fillRect(button,highlight ? QColor("#7a7aa6") : QColor("#dddddd"));
+            painter->setPen(Qt::black);painter->drawRect(button.adjusted(0,0,-1,-1));
+            painter->setPen(highlight ? QColor("#555577") : QColor(Qt::white));
+            painter->drawLine(button.left()+1,button.top()+1,button.right()-2,button.top()+1);
+            painter->drawLine(button.left()+1,button.top()+1,button.left()+1,button.bottom()-2);
+            painter->setPen(highlight ? QColor("#aaaacc") : QColor("#888888"));
+            painter->drawLine(button.left()+2,button.bottom()-1,button.right()-1,button.bottom()-1);
+            painter->drawLine(button.right()-1,button.top()+2,button.right()-1,button.bottom()-1);
+            painter->restore();
+            styled.backgroundBrush=Qt::NoBrush;
+        }
         style->drawControl(QStyle::CE_ItemViewItem,&styled,painter,styled.widget);
         if(highlight && !styled.text.isEmpty()){
             const int margin=style->pixelMetric(QStyle::PM_FocusFrameHMargin,&styled,styled.widget)+1;
@@ -187,9 +218,62 @@ class LongPressMenu final : public QObject
 class LabelledFileModel final : public QFileSystemModel
 {
   public:
+    // Columns after QFileSystemModel's Name, Size, Kind and Date Modified, as 9.2.2's View Options can show.
+    enum Column
+    {
+        createdColumn = 4,
+        labelColumn,
+        commentsColumn,
+        versionColumn
+    };
     LabelledFileModel(QString profile, QObject *parent) : QFileSystemModel(parent), m_profile(std::move(profile))
     {
         connect(this, &QFileSystemModel::directoryLoaded, this, [this] { m_labels.clear(); m_icons.clear(); });
+    }
+    int columnCount(const QModelIndex &parent = {}) const override
+    {
+        const int base = QFileSystemModel::columnCount(parent);
+        return base > 0 ? base + 4 : base;
+    }
+    QVariant headerData(int section, Qt::Orientation orientation, int role) const override
+    {
+        static const QStringList names{"Name", "Size", "Kind", "Date Modified", "Date Created", "Label", "Comments", "Version"};
+        if (orientation == Qt::Horizontal && role == Qt::DisplayRole && section >= 0 && section < names.size())
+            return names.at(section);
+        return QFileSystemModel::headerData(section, orientation, role);
+    }
+    void sort(int column, Qt::SortOrder order) override
+    {
+        // QFileSystemModel sorts its own four columns; the rest go by name.
+        QFileSystemModel::sort(column < createdColumn ? column : 0, order);
+    }
+    void setRelativeDates(bool on)
+    {
+        if (on != m_relative)
+            m_relative = on, refreshColumns();
+    }
+    void setFolderSizes(bool on)
+    {
+        if (on != m_folderSizes)
+            m_folderSizes = on, m_sizes.clear(), refreshColumns();
+    }
+    void setLabelNames(const QStringList &names)
+    {
+        if (names != m_labelNames)
+            m_labelNames = names, refreshColumns();
+    }
+    // "Today, 3:42 PM", as 9.2.2's relative dates; other days as the locale writes them.
+    QString when(const QDateTime &time) const
+    {
+        if (!time.isValid())
+            return "--";
+        const auto day = time.date(), today = QDate::currentDate();
+        const auto clock = QLocale().toString(time.time(), QLocale::ShortFormat);
+        if (m_relative && day == today)
+            return "Today, " + clock;
+        if (m_relative && day == today.addDays(-1))
+            return "Yesterday, " + clock;
+        return QLocale().toString(time, QLocale::ShortFormat);
     }
     int labelOf(const QString &path) const
     {
@@ -209,6 +293,34 @@ class LabelledFileModel final : public QFileSystemModel
     }
     QVariant data(const QModelIndex &at, int role) const override
     {
+        if (at.isValid() && (role == Qt::DisplayRole || role == Qt::EditRole))
+        {
+            const auto info = fileInfo(at);
+            switch (at.column())
+            {
+            case 1:
+                if (m_folderSizes && info.isDir() && !info.isSymLink())
+                    return folderSize(info.absoluteFilePath());
+                break;
+            case 3:
+                return when(info.lastModified());
+            case createdColumn:
+                return when(info.birthTime());
+            case labelColumn:
+            {
+                const auto label = labelOf(info.absoluteFilePath());
+                return label ? m_labelNames.value(label - 1, FileLabels::name(label)) : QString("-");
+            }
+            case commentsColumn:
+                return comment(info.absoluteFilePath());
+            case versionColumn:
+                return QString("-");
+            default:
+                break;
+            }
+        }
+        if (at.column() >= createdColumn)
+            return role == Qt::TextAlignmentRole ? QVariant(Qt::AlignLeft | Qt::AlignVCenter) : QVariant();
         if (at.column() == 0 && (role == Qt::DecorationRole || role == Qt::ForegroundRole))
             if (const auto label = labelOf(filePath(at)); label)
             {
@@ -222,6 +334,56 @@ class LabelledFileModel final : public QFileSystemModel
                 return icon;
             }
         return QFileSystemModel::data(at, role);
+    }
+    // A file's comment, as Get Info keeps it (the freedesktop user.xdg.comment attribute).
+    static QString comment(const QString &path)
+    {
+        char value[1024];
+        const auto length = getxattr(QFile::encodeName(path).constData(), "user.xdg.comment", value, sizeof value);
+        return length > 0 ? QString::fromUtf8(value, int(length)).simplified() : QString();
+    }
+    // View Options ▸ Calculate folder sizes: counted once in the background (at most 100,000 files).
+    QVariant folderSize(const QString &path) const
+    {
+        if (const auto known = m_sizes.constFind(path); known != m_sizes.cend())
+            return known.value() < 0 ? QString("--") : QLocale().formattedDataSize(known.value(), 1, QLocale::DataSizeTraditionalFormat);
+        if (!m_measuring.contains(path))
+        {
+            m_measuring.insert(path);
+            auto *watcher = new QFutureWatcher<qint64>(const_cast<LabelledFileModel *>(this));
+            connect(watcher, &QFutureWatcher<qint64>::finished, this, [this, watcher, path]
+            {
+                watcher->deleteLater();
+                m_measuring.remove(path);
+                if (!m_folderSizes)
+                    return;
+                m_sizes.insert(path, watcher->result());
+                const auto at = index(path, 1);
+                if (at.isValid())
+                    emit const_cast<LabelledFileModel *>(this)->dataChanged(at, at);
+            });
+            watcher->setFuture(QtConcurrent::run([path]
+            {
+                qint64 total = 0;
+                int count = 0;
+                QDirIterator files(path, QDir::Files | QDir::Hidden | QDir::System | QDir::NoSymLinks,
+                                   QDirIterator::Subdirectories);
+                while (files.hasNext())
+                {
+                    if (++count > 100000)
+                        return qint64(-1);
+                    total += files.nextFileInfo().size();
+                }
+                return total;
+            }));
+        }
+        return QString("…");
+    }
+    void refreshColumns()
+    {
+        const auto top = index(rootPath());
+        if (rowCount(top) > 0)
+            emit dataChanged(index(0, 0, top), index(rowCount(top) - 1, columnCount(top) - 1, top));
     }
     static QIcon tinted(const QIcon &icon, const QColor &color)
     {
@@ -246,6 +408,10 @@ class LabelledFileModel final : public QFileSystemModel
 
   private:
     QString m_profile;
+    bool m_relative = true, m_folderSizes = false;
+    QStringList m_labelNames;
+    mutable QHash<QString, qint64> m_sizes;
+    mutable QSet<QString> m_measuring;
     mutable QCache<QString, int> m_labels{4096};
     // Four pixmaps per tinted icon, up to about 11 MiB of pixel data per model.
     mutable QCache<QString, QIcon> m_icons{128};
@@ -376,8 +542,14 @@ void SpringLoading::hover(QPoint at)
         cancel();
         return;
     }
+    if (!enabled)
+    {
+        cancel();
+        return;
+    }
     if (QPersistentModelIndex(index) == m_target && m_timer.isActive())
         return;
+    m_timer.setInterval(delay);
     m_target = index;
     m_timer.start();
 }
@@ -602,6 +774,7 @@ FinderWindow::FinderWindow(QString root, QString profile, QString directory, QWi
     m_list->setColumnWidth(0, 214);
     // Name, Date Modified, then the remaining modern filesystem metadata.
     m_list->header()->moveSection(m_list->header()->visualIndex(3), 1);
+    m_list->header()->moveSection(m_list->header()->visualIndex(LabelledFileModel::createdColumn), 2);
     m_views->addWidget(m_icons);
     m_views->addWidget(m_list);
     // Places, as in Dolphin's sidebar: the home disk and its standard folders, drives, Trash.
@@ -636,7 +809,8 @@ FinderWindow::FinderWindow(QString root, QString profile, QString directory, QWi
             m_path->setText(QDir::toNativeSeparators(m_directory));
     });
     setCentralWidget(content);
-    setViewMode(m_settings->value("list", false).toBool());
+    m_preferences = new FinderPreferences(m_profile, this);
+    setView(m_settings->value("view", m_settings->value("list", false).toBool() ? "list" : "icon").toString());
     m_path->setText(QDir::toNativeSeparators(m_directory));
     m_backButton->setEnabled(false);
     m_forwardButton->setEnabled(false);
@@ -644,6 +818,9 @@ FinderWindow::FinderWindow(QString root, QString profile, QString directory, QWi
     new LongPressMenu(m_icons);
     new LongPressMenu(m_list);
     connect(m_icons, &QListView::doubleClicked, this, &FinderWindow::openIndex);
+    // A button opens with one click.
+    connect(m_icons, &QListView::clicked, this, [this](const QModelIndex &index)
+            { if (m_viewKind == "button" && !(QGuiApplication::keyboardModifiers() & (Qt::ShiftModifier | Qt::ControlModifier))) openIndex(index); });
     connect(m_list, &QTreeView::doubleClicked, this, &FinderWindow::openIndex);
     connect(m_model, &QFileSystemModel::directoryLoaded, this,
             [this](const QString &path)
@@ -978,7 +1155,8 @@ FinderWindow::FinderWindow(QString root, QString profile, QString directory, QWi
     action(edit, "Show Clipboard", "showClipboard", {}, [this] { ClipboardWindow::show(this); });
     auto *view = menuBar()->addMenu("View");
     action(view, "as Icons", "icons", {}, [this] { setViewMode(false); });
-    action(view, "as List", "list", {}, [this] { setViewMode(true); });
+    action(view, "as Buttons", "buttons", {}, [this] { setView("button"); });
+    action(view, "as List", "list", {}, [this] { setView("list"); });
     // as Window / as Pop-up Window (9.2.2): the desktop draws the window, so it makes the change.
     // Only inside Platinum Dreams's own session, where that desktop is there to ask.
     if (qEnvironmentVariable("FRANKENSTEIN_ISOLATED") == "1")
@@ -1208,69 +1386,38 @@ FinderWindow::FinderWindow(QString root, QString profile, QString directory, QWi
                const auto summary = QString("%1 %2").arg(entries.size()).arg(entries.size() == 1 ? "item" : "items");
                askDesktop("PrintListing", {windowTitle(), summary, QString::fromUtf8(QJsonDocument(rows).toJson(QJsonDocument::Compact))});
            });
-    action(edit, "Preferences…", "preferences", {}, [] {})->setEnabled(false);
-    action(view, "as Buttons", "buttons", {}, [] {})->setEnabled(false);
+    action(edit, "Preferences…", "preferences", {}, [this] { askDesktop("FinderCommand", {"finder-preferences"}); });
     auto *arrange = view->addMenu("Arrange");
+    arrange->setObjectName("arrangeSubmenu");
     arrange->menuAction()->setObjectName("arrangeMenu");
-    arrange->menuAction()->setEnabled(false);
+    const QList<std::pair<QString, QString>> orders{{"name", "by Name"}, {"modified", "by Date Modified"},
+        {"created", "by Date Created"}, {"size", "by Size"}, {"kind", "by Kind"}, {"label", "by Label"}};
+    for (const auto &[order, title] : orders)
+        action(arrange, title, "arrange-" + order, {}, [this, order] { arrangeBy(order); });
     action(view, "Reset Column Positions", "resetColumns", {}, [] {})->setEnabled(false);
-    action(view, "View Options…", "viewOptions", QKeySequence(Qt::CTRL | Qt::Key_J), [] {})->setEnabled(false);
+    action(view, "View Options…", "viewOptions", QKeySequence(Qt::CTRL | Qt::Key_J), [this] { showViewOptions(); });
     action(special, "Eject", "eject", QKeySequence(Qt::CTRL | Qt::Key_E), [] {})->setEnabled(false);
     action(special, "Burn CD…", "burnCd", {}, [] {})->setEnabled(false);
     action(special, "Erase Disk…", "eraseDisk", {}, [] {})->setEnabled(false);
-    // The menus in the 9.2.2 Finder's order and names (Lily Hewitt's 9.2.2 VM, 2026-12-31); this Finder's
-    // own commands follow after a line (Lily Hewitt: keep them). "-" is a line.
-    const auto layOut = [](QMenu *menu, const QStringList &order)
-    {
-        auto all = menu->actions();
-        for (auto *a : all)
-            menu->removeAction(a);
-        for (const auto &name : order)
-        {
-            if (name == "-")
-            {
-                menu->addSeparator();
-                continue;
-            }
-            for (auto *a : all)
-                if (a->objectName() == name)
-                {
-                    menu->addAction(a);
-                    all.removeOne(a);
-                    break;
-                }
-        }
-        for (auto *a : all) // anything not named keeps its place at the end
-            if (!a->isSeparator())
-                menu->addAction(a);
-    };
-    layOut(file, {"newFolder", "open", "print", "trash", "closeWindow", "-", "getInfoMenu", "label", "duplicate", "makeAlias",
-                  "addToFavorites", "restore", "encrypt", "-", "find", "searchInternet", "showOriginal", "-", "pageSetup",
-                  "printWindow", "-", "openWith", "rename", "addToLauncher", "newFile", "openTerminal"});
-    layOut(edit, {"undo", "-", "cut", "copy", "paste", "clear", "selectAll", "showClipboard", "-", "preferences", "-", "copyPath"});
-    {
-        QStringList order{"icons", "buttons", "list"};
-        if (findChild<QAction *>("asWindow"))
-            order << "-" << "asWindow" << "asPopUpWindow";
-        order << "-" << "cleanUp" << "arrangeMenu" << "resetColumns" << "-" << "viewOptions" << "-" << "showHidden";
-        layOut(view, order);
-    }
-    {
-        QStringList order{"emptyTrash", "-", "eject", "burnCd", "eraseDisk"};
-        if (findChild<QAction *>("logOut"))
-            order << "-" << "sleep" << "restart" << "shutDown" << "-" << "logOut";
-        layOut(special, order);
-        // setPowerAvailable() hides Sleep, Restart and Shut Down with the line before them.
-        m_powerActions.clear();
-        if (findChild<QAction *>("logOut"))
-        {
-            const auto actions = special->actions();
-            const auto sleep = actions.indexOf(findChild<QAction *>("sleep"));
-            m_powerActions << actions.mid(sleep, 3) << actions.value(sleep + 3);
-            setPowerAvailable(false);
-        }
-    }
-    layOut(help, {"helpCenter", "showBalloons", "-", "macHelp", "-", "about"});
+    // 9.2.2's order for each menu, then Simple Finder's (Lily Hewitt's VM, 2026-12-31); laid out by layOutMenus().
+    special->setObjectName("specialMenu");
+    m_menuOrders = {
+        {file, {"newFolder", "open", "print", "trash", "closeWindow", "-", "getInfoMenu", "label", "duplicate", "makeAlias",
+                "addToFavorites", "restore", "encrypt", "-", "find", "searchInternet", "showOriginal", "-", "pageSetup",
+                "printWindow", "-", "openWith", "rename", "addToLauncher", "newFile", "openTerminal"},
+               {"newFolder", "open", "closeWindow", "-", "duplicate", "-", "find", "searchInternet"}},
+        {edit, {"undo", "-", "cut", "copy", "paste", "clear", "selectAll", "showClipboard", "-", "preferences", "-", "copyPath"},
+               {"cut", "copy", "paste", "-", "preferences"}},
+        {view, QStringList{"icons", "buttons", "list"} +
+                   (findChild<QAction *>("asWindow") ? QStringList{"-", "asWindow", "asPopUpWindow"} : QStringList()) +
+                   QStringList{"-", "cleanUp", "arrangeMenu", "resetColumns", "-", "viewOptions", "-", "showHidden"},
+               {"icons", "buttons", "list"}},
+        {special, QStringList{"emptyTrash", "-", "eject", "burnCd", "eraseDisk"} +
+                      (findChild<QAction *>("logOut") ? QStringList{"-", "sleep", "restart", "shutDown", "-", "logOut"} : QStringList()),
+                  QStringList{"emptyTrash", "-", "eject"} +
+                      (findChild<QAction *>("logOut") ? QStringList{"-", "shutDown", "-", "logOut"} : QStringList())},
+        {help, {"helpCenter", "showBalloons", "-", "macHelp", "-", "about"},
+               {"helpCenter", "showBalloons", "-", "macHelp", "-", "about"}}};
     // Every key from the shortcut table, the user's or 9.2.2's; the window's extra keys stay.
     m_shortcuts = new MenuShortcuts(m_profile, this);
     const QList<std::pair<const char *, const char *>> commands{
@@ -1313,6 +1460,8 @@ FinderWindow::FinderWindow(QString root, QString profile, QString directory, QWi
                 &FinderWindow::updateActions);
     }
     connect(file, &QMenu::aboutToShow, this, &FinderWindow::updateActions);
+    connect(m_preferences, &FinderPreferences::changed, this, &FinderWindow::applyPreferences);
+    applyPreferences();
     updateActions();
     QTimer::singleShot(100, this, &FinderWindow::restorePositions);
 }
@@ -1458,7 +1607,7 @@ void FinderWindow::showInfo(const QString &path)
         facts->addRow(label + ":", value);
     }
     const auto label = static_cast<LabelledFileModel *>(m_model)->labelOf(path);
-    auto *labelValue = new QLabel(label ? FileLabels::name(label) : QString("None"));
+    auto *labelValue = new QLabel(label ? m_preferences->labelNames().value(label - 1, FileLabels::name(label)) : QString("None"));
     labelValue->setObjectName("infoLabel");
     labelValue->setTextFormat(Qt::PlainText);
     if (label)
@@ -1579,8 +1728,10 @@ bool FinderWindow::navigate(const QString &requested, bool record)
     const auto rootIndex = m_model->index(m_directory);
     m_icons->setRootIndex(rootIndex);
     m_list->setRootIndex(rootIndex);
-    if (m_settings->contains("list"))
-        setViewMode(m_settings->value("list").toBool());
+    if (m_settings->contains("view") || m_settings->contains("list"))
+        setView(m_settings->value("view", m_settings->value("list").toBool() ? "list" : "icon").toString());
+    else
+        applyView();
     updateTitle();
     updateHeader();
     updatePlaces();
@@ -1694,6 +1845,7 @@ void FinderWindow::showContextMenu(QAbstractItemView *view, QPoint point)
         add("cleanUp");
         auto *views = menu->addMenu("View");
         views->addAction(findChild<QAction *>("icons"));
+        views->addAction(findChild<QAction *>("buttons"));
         views->addAction(findChild<QAction *>("list"));
         add("showHidden");
     }
@@ -1841,13 +1993,198 @@ void FinderWindow::perform(QString label, std::function<FileResult()> job, std::
 }
 void FinderWindow::setViewMode(bool list)
 {
-    m_views->setCurrentIndex(list ? 1 : 0);
+    setView(list ? "list" : "icon");
+}
+void FinderWindow::setView(const QString &kind)
+{
+    m_viewKind = kind == "button" || kind == "list" ? kind : QString("icon");
+    m_views->setCurrentIndex(m_viewKind == "list" ? 1 : 0);
+    applyView();
     updateActions();
+}
+QVariantMap FinderWindow::viewOptions(const QString &kind) const
+{
+    const auto own = m_settings->value("views/" + kind).toMap();
+    if (!own.isEmpty())
+        return FinderPreferences::checkedView(kind, own);
+    return m_preferences ? m_preferences->standardView(kind) : FinderPreferences::checkedView(kind, {});
+}
+bool FinderWindow::customViews() const
+{
+    for (const auto *kind : {"icon", "button", "list"})
+        if (m_settings->contains(QString("views/") + kind))
+            return true;
+    return false;
+}
+void FinderWindow::setViewOptions(const QString &kind, const QVariantMap &options)
+{
+    m_settings->setValue("views/" + kind, FinderPreferences::checkedView(kind, options));
+    m_settings->sync();
+    applyView();
+}
+void FinderWindow::setStandardViews()
+{
+    for (const auto *kind : {"icon", "button", "list"})
+        m_settings->remove(QString("views/") + kind);
+    m_settings->sync();
+    applyView();
+}
+// The view as its options say: the icons' size, grid and arrangement, or the list's icons, columns and dates.
+void FinderWindow::applyView()
+{
+    if (!m_preferences)
+        return;
+    auto *model = static_cast<LabelledFileModel *>(m_model);
+    const auto options = viewOptions(m_viewKind);
+    if (auto *arrange = findChild<QMenu *>("arrangeSubmenu"))
+        arrange->setTitle(m_viewKind == "list" ? "Sort List" : "Arrange");
+    if (m_viewKind == "list")
+    {
+        const auto size = options.value("iconSize").toString();
+        const int pixels = size == "small" ? 12 : size == "large" ? 32 : 16;
+        m_list->setIconSize({pixels, pixels});
+        const auto columns = options.value("columns").toMap();
+        const QList<std::pair<int, const char *>> shown{{1, "size"}, {2, "kind"}, {3, "modified"},
+            {LabelledFileModel::createdColumn, "created"}, {LabelledFileModel::labelColumn, "label"},
+            {LabelledFileModel::commentsColumn, "comments"}, {LabelledFileModel::versionColumn, "version"}};
+        for (const auto &[column, key] : shown)
+            m_list->setColumnHidden(column, !columns.value(key).toBool());
+        model->setRelativeDates(options.value("relativeDate").toBool());
+        model->setFolderSizes(options.value("folderSizes").toBool());
+        m_list->sortByColumn(m_list->header()->sortIndicatorSection(), m_list->header()->sortIndicatorOrder());
+        return;
+    }
+    const bool small = options.value("size").toString() == "small", buttons = m_viewKind == "button";
+    m_icons->setProperty("platinumButtons", buttons);
+    // Setting the mode resets the flow and movement, so they follow it. Small icons have their name beside them.
+    m_icons->setViewMode(small ? QListView::ListMode : QListView::IconMode);
+    m_icons->setFlow(QListView::LeftToRight);
+    m_icons->setWrapping(true);
+    m_icons->setIconSize(small ? QSize(16, 16) : QSize(32, 32));
+    auto grid = m_preferences->iconGrid(small);
+    if (buttons && !small)
+        grid += QSize(8, 12);
+    m_icons->setGridSize(grid);
+    const auto arrangement = options.value("arrangement").toString();
+    if (arrangement == "keep")
+    {
+        arrangeBy(options.value("keepBy").toString());
+        m_icons->setMovement(QListView::Static);
+    }
+    else
+        m_icons->setMovement(arrangement == "grid" ? QListView::Snap : QListView::Free);
+    m_icons->viewport()->update();
+}
+void FinderWindow::arrangeBy(const QString &order)
+{
+    // The newest and the largest first, as the 9.2.2 Finder arranges; names and kinds A to Z.
+    const QHash<QString, std::pair<int, Qt::SortOrder>> columns{
+        {"name", {0, Qt::AscendingOrder}}, {"modified", {3, Qt::DescendingOrder}},
+        {"created", {LabelledFileModel::createdColumn, Qt::DescendingOrder}}, {"size", {1, Qt::DescendingOrder}},
+        {"kind", {2, Qt::AscendingOrder}}, {"label", {LabelledFileModel::labelColumn, Qt::AscendingOrder}}};
+    if (!columns.contains(order))
+        return;
+    const auto [column, direction] = columns.value(order);
+    if (m_viewKind == "list")
+    {
+        m_list->sortByColumn(column, direction);
+        return;
+    }
+    m_model->sort(column, direction);
+    const auto movement = m_icons->movement();
+    m_icons->setMovement(QListView::Static);
+    m_icons->doItemsLayout();
+    m_icons->setMovement(movement);
+    saveState();
+}
+void FinderWindow::showViewOptions()
+{
+    const auto kind = m_viewKind;
+    ViewOptionsDialog dialog(QFileInfo(m_directory).fileName().isEmpty() ? m_directory : QFileInfo(m_directory).fileName(),
+                             m_model->fileIcon(m_model->index(m_directory)), kind, viewOptions(kind),
+                             !customViews(), m_preferences->standardView(kind), this);
+    if (dialog.exec() != QDialog::Accepted)
+        return;
+    if (dialog.standard())
+        setStandardViews();
+    else
+        setViewOptions(kind, dialog.options());
+}
+// Preferences changed (here, on the desktop or in another Finder window).
+void FinderWindow::applyPreferences()
+{
+    SpringLoading::enabled = m_preferences->springLoaded();
+    SpringLoading::delay = m_preferences->springDelayMs();
+    static_cast<LabelledFileModel *>(m_model)->setLabelNames(m_preferences->labelNames());
+    for (int n = 1; n <= 7; ++n)
+        if (auto *a = findChild<QAction *>("label" + QString::number(n)))
+            a->setText(m_preferences->labelNames().value(n - 1));
+    m_shortcuts->setSuspended(m_preferences->simpleFinder());
+    layOutMenus();
+    applyView();
+}
+// The menus in the 9.2.2 Finder's order and names (Lily Hewitt's 9.2.2 VM, 2026-12-31); this Finder's own commands
+// follow after a line (Lily Hewitt: keep them). Simple Finder shows only 9.2.2's shorter menus.
+void FinderWindow::layOutMenus()
+{
+    const bool simple = m_preferences && m_preferences->simpleFinder();
+    for (const auto &[menu, full, shortened] : m_menuOrders)
+    {
+        if (!m_menuActions.contains(menu))
+        {
+            QList<QAction *> named;
+            for (auto *a : menu->actions())
+                if (!a->isSeparator())
+                    named << a;
+            m_menuActions.insert(menu, named);
+        }
+        auto all = m_menuActions.value(menu);
+        for (auto *a : menu->actions())
+        {
+            menu->removeAction(a);
+            if (a->isSeparator())
+                a->deleteLater();
+        }
+        const auto &order = simple ? shortened : full;
+        for (const auto &name : order)
+        {
+            if (name == "-")
+            {
+                if (!menu->actions().isEmpty() && !menu->actions().constLast()->isSeparator())
+                    menu->addSeparator();
+                continue;
+            }
+            for (auto *a : all)
+                if (a->objectName() == name)
+                {
+                    menu->addAction(a);
+                    all.removeOne(a);
+                    break;
+                }
+        }
+        if (!simple)
+            for (auto *a : all) // anything not named keeps its place at the end
+                menu->addAction(a);
+        while (!menu->actions().isEmpty() && menu->actions().constLast()->isSeparator())
+            menu->removeAction(menu->actions().constLast());
+    }
+    // setPowerAvailable() hides Sleep, Restart and Shut Down with the line before them.
+    m_powerActions.clear();
+    if (auto *sleep = findChild<QAction *>("sleep"))
+        if (auto *special = findChild<QMenu *>("specialMenu"))
+        {
+            const auto actions = special->actions();
+            const auto first = actions.indexOf(simple ? findChild<QAction *>("shutDown") : sleep);
+            if (first > 0)
+                m_powerActions << actions.mid(first, simple ? 1 : 3) << actions.value(first - 1);
+            setPowerAvailable(m_powerAvailable);
+        }
 }
 void FinderWindow::saveState()
 {
     m_settings->setValue("geometry", saveGeometry());
     m_settings->setValue("list", m_views->currentIndex() == 1);
+    m_settings->setValue("view", m_viewKind);
     if (m_views->currentIndex() == 0)
     {
         QVariantMap positions;
@@ -1865,6 +2202,9 @@ void FinderWindow::saveState()
 }
 void FinderWindow::restorePositions()
 {
+    // Kept arranged: the order places them, not where they were.
+    if (m_viewKind != "list" && viewOptions(m_viewKind).value("arrangement") == "keep")
+        return;
     const auto positions = m_settings->value("positions").toMap();
     for (int row = 0; row < m_model->rowCount(m_icons->rootIndex()); ++row)
     {
@@ -1914,6 +2254,7 @@ void FinderWindow::askDesktopPopUp(const QString &method, bool popUp)
 }
 void FinderWindow::setPowerAvailable(bool available)
 {
+    m_powerAvailable = available;
     for (auto *item : m_powerActions)
         item->setVisible(available);
 }

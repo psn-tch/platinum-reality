@@ -112,7 +112,8 @@ class FolderListDelegate final : public QStyledItemDelegate
     QSize sizeHint(const QStyleOptionViewItem &option, const QModelIndex &index) const override
     {
         auto size = QStyledItemDelegate::sizeHint(option, index);
-        size.setHeight(qMax(19, option.fontMetrics.height()+2));
+        // View Options ▸ Icon Size: large icons make taller rows.
+        size.setHeight(qMax(qMax(19, option.fontMetrics.height()+2), m_view->iconSize().height()+3));
         return size;
     }
     void paint(QPainter *painter, const QStyleOptionViewItem &option, const QModelIndex &index) const override

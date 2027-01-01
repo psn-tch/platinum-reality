@@ -1168,6 +1168,7 @@ QVariantMap DesktopItems::selectedDetails() const
     {
         const auto label = FileLabels::label(entry->path, m_profile);
         result.insert("label", label ? FileLabels::name(label) : QString("None"));
+        result.insert("labelIndex", label);
         result.insert("labelColor", FileLabels::color(label));
     }
     return result;

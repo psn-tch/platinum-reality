@@ -274,10 +274,18 @@ QString MenuShortcuts::fromKeyEvent(int key, int modifiers)
         keyboard.setFlag(Qt::ShiftModifier, false);
     return QKeySequence(QKeyCombination(keyboard, Qt::Key(key))).toString(QKeySequence::PortableText);
 }
+void MenuShortcuts::setSuspended(bool suspended)
+{
+    if (suspended == m_suspended)
+        return;
+    m_suspended = suspended;
+    for (const auto &[action, id] : m_bound)
+        apply(action, id);
+}
 void MenuShortcuts::apply(QAction *action, const QString &id) const
 {
     QList<QKeySequence> keys;
-    const QKeySequence wanted(sequence(id), QKeySequence::PortableText);
+    const QKeySequence wanted(m_suspended ? QString() : sequence(id), QKeySequence::PortableText);
     if (!wanted.isEmpty())
     {
         keys.push_back(wanted);

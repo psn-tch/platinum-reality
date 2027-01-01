@@ -44,10 +44,11 @@ namespace FileLabels
 {
 const QList<Label> &labels()
 {
-    static const QList<Label> list{{1, "Orange", "#ff6403"}, {2, "Red", "#dd0907"},
-                                   {3, "Pink", "#f20884"},   {4, "Light Blue", "#02abea"},
-                                   {5, "Blue", "#0000d3"},   {6, "Green", "#006411"},
-                                   {7, "Brown", "#562c05"}};
+    // 9.2.2's names (Preferences ▸ Labels, where the user can rename them: FinderPreferences).
+    static const QList<Label> list{{1, "Essential", "#ff6403"}, {2, "Hot", "#dd0907"},
+                                   {3, "In Progress", "#f20884"}, {4, "Cool", "#02abea"},
+                                   {5, "Personal", "#0000d3"},  {6, "Project 1", "#006411"},
+                                   {7, "Project 2", "#562c05"}};
     return list;
 }
 QString name(int label)

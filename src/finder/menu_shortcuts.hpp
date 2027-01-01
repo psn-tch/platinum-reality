@@ -42,6 +42,8 @@ class MenuShortcuts final : public QObject
     // For a Finder window's QAction: the command's key as Command, with Control as an
     // alternative (setClassicShortcuts' rule), updated whenever the table changes.
     void bind(QAction *action, const QString &id);
+    // Preferences ▸ Simple Finder: the bound actions keep no command keys (their extra keys stay).
+    void setSuspended(bool suspended);
 
   signals:
     void changed();
@@ -56,4 +58,5 @@ class MenuShortcuts final : public QObject
     QFileSystemWatcher m_watcher;
     QList<QPair<QAction *, QString>> m_bound;
     int m_revision = 0;
+    bool m_suspended = false;
 };
